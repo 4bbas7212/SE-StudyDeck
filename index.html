@@ -1004,10 +1004,10 @@
             <div class="p-4 rounded-2xl border border-custom surface-alt space-y-2.5">
               <div class="flex items-center justify-between flex-wrap gap-1">
                 <label for="note-cloud-link-input" class="text-xs font-bold flex items-center gap-1.5">
-                  <span class="px-2 py-0.5 rounded-md badge-accent text-[10px] font-bold">OPTIONAL FOR 65 MB+ VIDEOS</span>
+                  <span class="px-2 py-0.5 rounded-md badge-accent text-[10px] font-bold">FASTEST FOR 50 MB+ BOOKS</span>
                   Option 2: GitHub Releases (2 GB/file), Google Drive, OneDrive, Dropbox, or Archive.org Link
                 </label>
-                <span class="text-[11px] text-muted-custom">100% Free &bull; Works on all phones &amp; laptops</span>
+                <span class="text-[11px] text-muted-custom">100% Free &bull; Instant on all phones &amp; laptops</span>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                 <input id="note-cloud-link-input" type="url" placeholder="Paste GitHub Release asset link, Google Drive, OneDrive, Dropbox, or Archive.org link..." class="sm:col-span-3 px-3.5 py-2.5 rounded-xl border border-custom surface-card text-xs sm:text-sm" />
@@ -1018,6 +1018,17 @@
                   <option value="PNG">Format: Photo</option>
                   <option value="MP4">Format: Video</option>
                 </select>
+              </div>
+            </div>
+
+            <!-- Live Cloud Upload Progress Bar -->
+            <div id="upload-progress-box" class="hidden p-3.5 rounded-xl border border-custom surface-alt space-y-2">
+              <div class="flex items-center justify-between text-xs font-semibold">
+                <span id="upload-progress-label" class="truncate">Syncing file to cloud...</span>
+                <span id="upload-progress-pct" class="font-bold text-[var(--accent-primary)] shrink-0 ml-2">0%</span>
+              </div>
+              <div class="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                <div id="upload-progress-bar" class="h-full rounded-full transition-all duration-200" style="width: 0%; background-color: var(--accent-primary);"></div>
               </div>
             </div>
 
@@ -1132,7 +1143,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { initializeFirestore, getFirestore, collection, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import { getFirestore, collection, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     // Dynamically keep the sticky left sidebar aligned cleanly below the top navigation bar
     (function syncHeaderHeightVar() {
@@ -1178,8 +1189,8 @@
     // ==========================================================================
     const MAX_FILE_BYTES = 250 * 1024 * 1024;         // 250.00 MB per file (local IndexedDB)
     const MAX_FREE_CLOUD_BYTES = 720 * 1024;          // ~720 KB single-document inline sync
-    const MAX_CHUNKED_CLOUD_BYTES = 65 * 1024 * 1024; // 65.00 MB multi-chunk Firestore cloud sync (supports 50 MB+ textbooks!)
-    const CHUNK_CHAR_SIZE = 650000;                   // ~650 KB per Firestore chunk document
+    const MAX_CHUNKED_CLOUD_BYTES = 65 * 1024 * 1024; // 65.00 MB multi-chunk Firestore cloud sync
+    const CHUNK_CHAR_SIZE = 480000;                   // ~480 KB per Firestore chunk document (smooth write stream)
 
     const PRIMARY_ADMIN_NAME = "Muhammad Abbas";
     const PRIMARY_EMAIL_DIGEST = "YWJiYXMxNDA3MDhAZ21haWwuY29t";
@@ -1438,7 +1449,7 @@
     const SEED_NOTES = [];
 
     // ==========================================================================
-    // 5. HELPER UTILITIES, CLOUD LINK NORMALIZER & MULTI-FORMAT DETECTION
+    // 5. HELPER UTILITIES, PROGRESS UI, CLOUD LINK NORMALIZER & FORMATS
     // ==========================================================================
     function showToast(message, type = "info") {
       const container = document.getElementById("toast-container");
@@ -1455,6 +1466,24 @@
         toast.style.opacity = "0";
         setTimeout(() => toast.remove(), 220);
       }, 3600);
+    }
+
+    function showUploadProgress(label, pct) {
+      const box = document.getElementById("upload-progress-box");
+      const labelEl = document.getElementById("upload-progress-label");
+      const pctEl = document.getElementById("upload-progress-pct");
+      const barEl = document.getElementById("upload-progress-bar");
+      if (!box) return;
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+      box.classList.remove("hidden");
+      if (labelEl) labelEl.textContent = label;
+      if (pctEl) pctEl.textContent = `${clamped}%`;
+      if (barEl) barEl.style.width = `${clamped}%`;
+    }
+
+    function hideUploadProgress() {
+      const box = document.getElementById("upload-progress-box");
+      if (box) box.classList.add("hidden");
     }
 
     function escapeHtml(str) {
@@ -1807,7 +1836,7 @@
     // ==========================================================================
     window.showSyncDiagnostic = function() {
       if (state.cloudReady) {
-        showToast("Connected to Live Cloud Sync (se-studydeck-au) — supports 50 MB+ files (up to 65 MB) via Built-in Firestore Chunking!", "success");
+        showToast("Connected to Live Cloud Sync (se-studydeck-au) — supports files up to 65 MB via Built-in Firestore Chunking!", "success");
         return;
       }
       if (state.lastCloudError.includes("permission-denied")) {
@@ -1978,12 +2007,7 @@
             };
         const app = initializeApp(firebaseConfig);
         state.auth = getAuth(app);
-
-        try {
-          state.db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
-        } catch (_) {
-          state.db = getFirestore(app);
-        }
+        state.db = getFirestore(app);
 
         setTimeout(() => {
           if (!state.cloudReady) {
@@ -2019,7 +2043,7 @@
       }
     }
 
-    // Write Helpers (Always persist locally immediately + sync to Free Firestore with Fast Parallel Chunking)
+    // Write Helpers (Always persist locally immediately + sync to Free Firestore with Smooth Chunk Streaming)
     async function saveFolderToCloud(folderObj) {
       if (!canManageFolders()) return;
       const idx = state.folders.findIndex(f => f.id === folderObj.id);
@@ -2064,35 +2088,50 @@
       }
     }
 
+    async function setDocWithRetry(docRef, payload, retries = 3, timeoutMs = 25000) {
+      for (let attempt = 1; attempt <= retries; attempt++) {
+        try {
+          await Promise.race([
+            setDoc(docRef, payload),
+            new Promise((_, reject) => setTimeout(() => reject(new Error("Write timeout")), timeoutMs))
+          ]);
+          return true;
+        } catch (err) {
+          if (attempt === retries) throw err;
+          await new Promise(r => setTimeout(r, 800 * attempt));
+        }
+      }
+      return false;
+    }
+
     async function uploadChunkedBlobToFirestore(noteId, fileBlob) {
       if (!state.db || !fileBlob) return 0;
       try {
+        showUploadProgress("Preparing file chunks...", 2);
         const fullDataUrl = await readFileAsDataUrl(fileBlob);
         const totalChunks = Math.ceil(fullDataUrl.length / CHUNK_CHAR_SIZE);
-        const BATCH_SIZE = 8; // Parallel batch uploads for fast 50 MB+ syncing
+        const BATCH_SIZE = 2; // Smooth 2-chunk batches prevent Firestore write-stream stalls
 
         for (let start = 0; start < totalChunks; start += BATCH_SIZE) {
           const end = Math.min(start + BATCH_SIZE, totalChunks);
           const pct = Math.round((end / totalChunks) * 100);
-          if (totalChunks > 1) {
-            showToast(`Syncing to Cloud (${pct}% • ${end}/${totalChunks} chunks)...`, "info");
-          }
+          showUploadProgress(`Syncing to Cloud (${end}/${totalChunks} chunks)...`, pct);
+
           const batchPromises = [];
           for (let i = start; i < end; i++) {
             const slice = fullDataUrl.slice(i * CHUNK_CHAR_SIZE, (i + 1) * CHUNK_CHAR_SIZE);
-            batchPromises.push(
-              setDoc(
-                doc(state.db, "artifacts", state.appId, "public", "data", "f26_file_chunks", `${noteId}_chunk_${i}`),
-                { noteId, index: i, data: slice }
-              )
-            );
+            const chunkRef = doc(state.db, "artifacts", state.appId, "public", "data", "f26_file_chunks", `${noteId}_chunk_${i}`);
+            batchPromises.push(setDocWithRetry(chunkRef, { noteId, index: i, data: slice }));
           }
           await Promise.all(batchPromises);
         }
         return totalChunks;
       } catch (err) {
         console.warn("Chunked cloud upload failed:", err);
+        showToast("Cloud sync interrupted — saved locally in this browser. For 50 MB+ textbooks, Option 2 (GitHub Releases or Google Drive link) is instant.", "error");
         return 0;
+      } finally {
+        hideUploadProgress();
       }
     }
 
@@ -2109,6 +2148,13 @@
       if (fileBlob) {
         const stored = await LocalPersistence.putPdfBlob(cleanNote.id, fileBlob);
         if (stored) cleanNote.hasBlob = true;
+
+        // Save locally immediately so file is never lost even if user navigates away
+        const preIdx = state.notes.findIndex(n => n.id === cleanNote.id);
+        if (preIdx >= 0) state.notes[preIdx] = cleanNote;
+        else state.notes.push(cleanNote);
+        await persistCurrentStateToBrowser();
+        renderAll();
 
         if (fileBlob.size > MAX_FREE_CLOUD_BYTES && fileBlob.size <= MAX_CHUNKED_CLOUD_BYTES && !cleanNote.attachment?.downloadUrl) {
           if (state.db) {
@@ -2138,7 +2184,7 @@
         if (cloudNote.attachment && cloudNote.attachment.dataUrl && cloudNote.attachment.dataUrl.length > 960000) {
           cloudNote.attachment.dataUrl = null;
         }
-        setDoc(doc(state.db, "artifacts", state.appId, "public", "data", "f26_lecture_notes", cleanNote.id), cloudNote).catch(() => {});
+        await setDoc(doc(state.db, "artifacts", state.appId, "public", "data", "f26_lecture_notes", cleanNote.id), cloudNote).catch(() => {});
       }
       return true;
     }
@@ -2786,20 +2832,23 @@
     }
 
     // ==========================================================================
-    // 9. MULTI-FORMAT STUDY FILE READER & FAST BATCHED CLOUD RETRIEVAL
+    // 9. MULTI-FORMAT STUDY FILE READER & SMOOTH CLOUD RETRIEVAL
     // ==========================================================================
     async function downloadChunkedBlobFromFirestore(note) {
       const chunkCount = Number(note?.attachment?.chunkCount || 0);
       if (!state.db || chunkCount <= 0) return null;
 
       try {
-        const BATCH_SIZE = 15;
+        const BATCH_SIZE = 10;
         const parts = new Array(chunkCount);
+        let lastToastStep = -1;
 
         for (let start = 0; start < chunkCount; start += BATCH_SIZE) {
           const end = Math.min(start + BATCH_SIZE, chunkCount);
           const pct = Math.round((end / chunkCount) * 100);
-          if (chunkCount > 1) {
+          const step = Math.floor(pct / 25);
+          if (chunkCount > 2 && step > lastToastStep) {
+            lastToastStep = step;
             showToast(`Loading ${note.attachment?.name || "file"} from cloud (${pct}%)...`, "info");
           }
           const batchPromises = [];
@@ -3948,6 +3997,7 @@
       document.getElementById("note-editor-form").reset();
       document.getElementById("edit-note-id").value = "";
       state.pendingPdfFiles = [];
+      hideUploadProgress();
       renderPendingPdfQueue();
     };
 
@@ -4201,6 +4251,9 @@
       e.preventDefault();
       if (!canUploadOrEditNotes()) return;
 
+      const submitBtn = document.getElementById("note-editor-submit-btn");
+      if (submitBtn.disabled) return;
+
       const editId = document.getElementById("edit-note-id").value;
       const courseCode = document.getElementById("note-course-select").value;
       const folderId = document.getElementById("note-folder-select").value || null;
@@ -4209,161 +4262,172 @@
       const cloudLinkRaw = (document.getElementById("note-cloud-link-input")?.value || "").trim();
       const cloudLinkExt = (document.getElementById("note-cloud-link-type")?.value || "PDF").toUpperCase();
 
-      // Case A: GitHub Releases / Google Drive / OneDrive / Dropbox / Archive.org Link (100% Free for 65 MB+ Files)
-      if (cloudLinkRaw && state.pendingPdfFiles.length === 0) {
-        if (!mainTitleInput) {
-          showToast("Please enter a Lecture Note / File Title for your cloud link.", "error");
-          document.getElementById("note-title-input").focus();
+      const originalBtnText = submitBtn.textContent;
+      submitBtn.disabled = true;
+      submitBtn.classList.add("opacity-60", "cursor-not-allowed");
+      submitBtn.textContent = "Publishing...";
+
+      try {
+        // Case A: GitHub Releases / Google Drive / OneDrive / Dropbox / Archive.org Link
+        if (cloudLinkRaw && state.pendingPdfFiles.length === 0) {
+          if (!mainTitleInput) {
+            showToast("Please enter a Lecture Note / File Title for your cloud link.", "error");
+            document.getElementById("note-title-input").focus();
+            return;
+          }
+          const normalized = normalizeCloudShareUrl(cloudLinkRaw);
+          const virtualFileName = `${mainTitleInput}.${cloudLinkExt.toLowerCase()}`;
+          const fileInfo = getFileCategoryInfo({ name: virtualFileName });
+          const noteObj = {
+            id: editId || `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            courseCode,
+            folderId,
+            title: mainTitleInput,
+            category: "Lecture Notes",
+            pinned,
+            hasBlob: false,
+            attachment: {
+              name: virtualFileName,
+              size: 0,
+              mimeType: fileInfo.defaultMime,
+              dataUrl: null,
+              downloadUrl: normalized.downloadUrl,
+              previewUrl: normalized.previewUrl,
+              isExternalLink: true,
+              chunkCount: 0
+            },
+            updatedAt: Date.now(),
+            authorName: state.currentUser?.name || "Course Admin"
+          };
+
+          const saved = await saveNoteToCloud(noteObj, null);
+          if (saved) {
+            window.resetNoteEditorForm();
+            window.switchAdminTab("manage");
+            showToast(`${normalized.providerLabel} study file published & synced to all devices!`, "success");
+          }
           return;
         }
-        const normalized = normalizeCloudShareUrl(cloudLinkRaw);
-        const virtualFileName = `${mainTitleInput}.${cloudLinkExt.toLowerCase()}`;
-        const fileInfo = getFileCategoryInfo({ name: virtualFileName });
-        const noteObj = {
-          id: editId || `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          courseCode,
-          folderId,
-          title: mainTitleInput,
-          category: "Lecture Notes",
-          pinned,
-          hasBlob: false,
-          attachment: {
-            name: virtualFileName,
-            size: 0,
-            mimeType: fileInfo.defaultMime,
-            dataUrl: null,
-            downloadUrl: normalized.downloadUrl,
-            previewUrl: normalized.previewUrl,
-            isExternalLink: true,
-            chunkCount: 0
-          },
-          updatedAt: Date.now(),
-          authorName: state.currentUser?.name || "Course Admin"
-        };
 
-        const saved = await saveNoteToCloud(noteObj, null);
-        if (saved) {
+        if (state.pendingPdfFiles.length === 0) {
+          showToast("Please upload a file (Option 1) or paste a cloud link (Option 2).", "error");
+          return;
+        }
+
+        // Single-note edit mode
+        if (editId) {
+          const item = state.pendingPdfFiles[0];
+          const fileInfo = getFileCategoryInfo(item);
+          const finalTitle = mainTitleInput || item.title || deriveCleanTitleFromFilename(item.name);
+          const fileBlob = item.blob || null;
+          const noteObj = {
+            id: editId,
+            courseCode,
+            folderId,
+            title: finalTitle,
+            category: "Lecture Notes",
+            pinned,
+            hasBlob: Boolean(fileBlob),
+            attachment: {
+              name: item.name,
+              size: item.size,
+              mimeType: item.mimeType || fileInfo.defaultMime,
+              dataUrl: item.dataUrl || null,
+              downloadUrl: item.downloadUrl || null,
+              previewUrl: item.previewUrl || null,
+              isExternalLink: Boolean(item.isExternalLink),
+              chunkCount: Number(item.chunkCount || 0)
+            },
+            updatedAt: Date.now(),
+            authorName: state.currentUser?.name || "Course Admin"
+          };
+
+          const saved = await saveNoteToCloud(noteObj, fileBlob);
+          if (saved) {
+            window.resetNoteEditorForm();
+            window.switchAdminTab("manage");
+            showToast("Study file updated!", "success");
+          }
+          return;
+        }
+
+        // Multi-file upload (2+ files): Automatically create a named folder and place all files inside it
+        const isBatch = state.pendingPdfFiles.length >= 2;
+        let targetFolderId = folderId;
+        let createdFolderName = "";
+
+        if (isBatch) {
+          if (!canManageFolders()) {
+            showToast("You do not have permission to create folders for grouped uploads.", "error");
+            return;
+          }
+          if (!mainTitleInput) {
+            showToast("Please enter a folder name for these files.", "error");
+            document.getElementById("note-title-input").focus();
+            return;
+          }
+          const newFolder = {
+            id: `fld-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            courseCode,
+            parentId: folderId || null,
+            name: mainTitleInput,
+            createdAt: Date.now()
+          };
+          await saveFolderToCloud(newFolder);
+          targetFolderId = newFolder.id;
+          createdFolderName = newFolder.name;
+        }
+
+        let publishedCount = 0;
+        for (let i = 0; i < state.pendingPdfFiles.length; i++) {
+          const item = state.pendingPdfFiles[i];
+          const fileInfo = getFileCategoryInfo(item);
+          const itemBaseTitle = deriveCleanTitleFromFilename(item.name);
+          const finalTitle = isBatch ? itemBaseTitle : (mainTitleInput || itemBaseTitle);
+
+          const noteId = `note-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
+          const fileBlob = item.blob || null;
+
+          const noteObj = {
+            id: noteId,
+            courseCode,
+            folderId: targetFolderId,
+            title: finalTitle,
+            category: "Lecture Notes",
+            pinned,
+            hasBlob: Boolean(fileBlob),
+            attachment: {
+              name: item.name,
+              size: item.size,
+              mimeType: item.mimeType || fileInfo.defaultMime,
+              dataUrl: item.dataUrl || null,
+              downloadUrl: null,
+              previewUrl: null,
+              isExternalLink: false,
+              chunkCount: 0
+            },
+            updatedAt: Date.now() + i,
+            authorName: state.currentUser?.name || "Course Admin"
+          };
+
+          const saved = await saveNoteToCloud(noteObj, fileBlob);
+          if (saved) publishedCount++;
+        }
+
+        if (publishedCount > 0) {
           window.resetNoteEditorForm();
           window.switchAdminTab("manage");
-          showToast(`${normalized.providerLabel} study file published & synced to all devices!`, "success");
+          showToast(
+            isBatch
+              ? `Created folder "${createdFolderName}" with ${publishedCount} study files!`
+              : "Study file published & synced!",
+            "success"
+          );
         }
-        return;
-      }
-
-      if (state.pendingPdfFiles.length === 0) {
-        showToast("Please upload a file (Option 1) or paste a cloud link (Option 2).", "error");
-        return;
-      }
-
-      // Single-note edit mode
-      if (editId) {
-        const item = state.pendingPdfFiles[0];
-        const fileInfo = getFileCategoryInfo(item);
-        const finalTitle = mainTitleInput || item.title || deriveCleanTitleFromFilename(item.name);
-        const fileBlob = item.blob || null;
-        const noteObj = {
-          id: editId,
-          courseCode,
-          folderId,
-          title: finalTitle,
-          category: "Lecture Notes",
-          pinned,
-          hasBlob: Boolean(fileBlob),
-          attachment: {
-            name: item.name,
-            size: item.size,
-            mimeType: item.mimeType || fileInfo.defaultMime,
-            dataUrl: item.dataUrl || null,
-            downloadUrl: item.downloadUrl || null,
-            previewUrl: item.previewUrl || null,
-            isExternalLink: Boolean(item.isExternalLink),
-            chunkCount: Number(item.chunkCount || 0)
-          },
-          updatedAt: Date.now(),
-          authorName: state.currentUser?.name || "Course Admin"
-        };
-
-        const saved = await saveNoteToCloud(noteObj, fileBlob);
-        if (saved) {
-          window.resetNoteEditorForm();
-          window.switchAdminTab("manage");
-          showToast("Study file updated!", "success");
-        }
-        return;
-      }
-
-      // Multi-file upload (2+ files): Automatically create a named folder and place all files inside it
-      const isBatch = state.pendingPdfFiles.length >= 2;
-      let targetFolderId = folderId;
-      let createdFolderName = "";
-
-      if (isBatch) {
-        if (!canManageFolders()) {
-          showToast("You do not have permission to create folders for grouped uploads.", "error");
-          return;
-        }
-        if (!mainTitleInput) {
-          showToast("Please enter a folder name for these files.", "error");
-          document.getElementById("note-title-input").focus();
-          return;
-        }
-        const newFolder = {
-          id: `fld-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          courseCode,
-          parentId: folderId || null,
-          name: mainTitleInput,
-          createdAt: Date.now()
-        };
-        await saveFolderToCloud(newFolder);
-        targetFolderId = newFolder.id;
-        createdFolderName = newFolder.name;
-      }
-
-      let publishedCount = 0;
-      for (let i = 0; i < state.pendingPdfFiles.length; i++) {
-        const item = state.pendingPdfFiles[i];
-        const fileInfo = getFileCategoryInfo(item);
-        const itemBaseTitle = deriveCleanTitleFromFilename(item.name);
-        const finalTitle = isBatch ? itemBaseTitle : (mainTitleInput || itemBaseTitle);
-
-        const noteId = `note-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
-        const fileBlob = item.blob || null;
-
-        const noteObj = {
-          id: noteId,
-          courseCode,
-          folderId: targetFolderId,
-          title: finalTitle,
-          category: "Lecture Notes",
-          pinned,
-          hasBlob: Boolean(fileBlob),
-          attachment: {
-            name: item.name,
-            size: item.size,
-            mimeType: item.mimeType || fileInfo.defaultMime,
-            dataUrl: item.dataUrl || null,
-            downloadUrl: null,
-            previewUrl: null,
-            isExternalLink: false,
-            chunkCount: 0
-          },
-          updatedAt: Date.now() + i,
-          authorName: state.currentUser?.name || "Course Admin"
-        };
-
-        const saved = await saveNoteToCloud(noteObj, fileBlob);
-        if (saved) publishedCount++;
-      }
-
-      if (publishedCount > 0) {
-        window.resetNoteEditorForm();
-        window.switchAdminTab("manage");
-        showToast(
-          isBatch
-            ? `Created folder "${createdFolderName}" with ${publishedCount} study files!`
-            : "Study file published & synced!",
-          "success"
-        );
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.classList.remove("opacity-60", "cursor-not-allowed");
+        submitBtn.textContent = originalBtnText;
       }
     });
 
