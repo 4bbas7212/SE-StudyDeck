@@ -179,6 +179,15 @@
       box-shadow: var(--shadow-card);
     }
 
+    .folder-drop-target {
+      transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+    }
+    .folder-drop-target.drag-over {
+      border-color: var(--accent-primary) !important;
+      background-color: var(--accent-soft) !important;
+      transform: scale(1.01);
+    }
+
     .pdf-dropzone {
       border: 2px dashed var(--border-color);
       background-color: var(--bg-surface-alt);
@@ -280,6 +289,7 @@
       #admin-login-modal,
       #admin-panel-modal,
       #folder-modal,
+      #move-note-modal,
       #confirm-modal,
       #contact-developer-modal,
       #toast-container,
@@ -691,6 +701,10 @@
             <span id="reader-save-btn-label">Save as PDF</span>
           </button>
 
+          <button id="reader-admin-move-btn" type="button" onclick="window.moveActiveNoteFromReader()" class="hidden px-3 py-2 rounded-xl border border-custom surface-card text-xs font-semibold">
+            Move
+          </button>
+
           <button id="reader-admin-edit-btn" type="button" onclick="window.editActiveNoteFromReader()" class="hidden px-3 py-2 rounded-xl border border-custom surface-card text-xs font-semibold">
             Edit
           </button>
@@ -854,12 +868,38 @@
           </div>
 
           <div class="space-y-2">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-muted-custom">Subject Folders</h3>
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-muted-custom">Subject Folders</h3>
+              <span class="text-[11px] text-muted-custom">Tip: Drag any study file below and drop it onto a folder to arrange</span>
+            </div>
             <div id="admin-folders-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
           </div>
 
+          <!-- BULK ARRANGE FILES INTO FOLDERS TOOLBAR -->
+          <div id="admin-bulk-arrange-bar" class="hidden p-3.5 rounded-2xl border border-[var(--accent-primary)] badge-accent flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div class="flex items-center gap-2 flex-wrap text-xs font-bold">
+              <span id="admin-bulk-count-label">0 files selected</span>
+              <button type="button" onclick="window.clearAdminNoteSelection()" class="underline font-semibold opacity-80 hover:opacity-100">Clear</button>
+            </div>
+            <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-wrap">
+              <select id="admin-bulk-target-subject" class="px-3 py-2 rounded-xl border border-custom surface-card text-[var(--text-primary)] text-xs font-semibold"></select>
+              <select id="admin-bulk-target-folder" class="px-3 py-2 rounded-xl border border-custom surface-card text-[var(--text-primary)] text-xs font-semibold">
+                <option value="">Subject Root (No Folder)</option>
+              </select>
+              <button type="button" onclick="window.executeBulkMoveNotes()" class="btn-accent px-3.5 py-2 rounded-xl text-xs font-semibold shadow-xs shrink-0">
+                Move Selected
+              </button>
+            </div>
+          </div>
+
           <div class="space-y-2">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-muted-custom">Uploaded Study Files</h3>
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-muted-custom">Uploaded Study Files</h3>
+              <label id="admin-select-all-wrap" class="inline-flex items-center gap-1.5 text-xs font-semibold text-secondary-custom cursor-pointer select-none">
+                <input id="admin-select-all-checkbox" type="checkbox" class="rounded" onchange="window.toggleSelectAllAdminNotes(this.checked)" />
+                <span>Select All Visible</span>
+              </label>
+            </div>
             <div id="admin-notes-list" class="space-y-2"></div>
           </div>
         </div>
@@ -1022,6 +1062,41 @@
         <div class="flex items-center justify-end gap-2 pt-2">
           <button type="button" onclick="window.closeFolderModal()" class="px-4 py-2.5 rounded-xl border border-custom surface-alt text-xs font-semibold">Cancel</button>
           <button type="submit" class="btn-accent px-4 py-2.5 rounded-xl text-xs font-semibold">Save Folder</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 4B: MOVE STUDY FILE TO FOLDER / SUBJECT MODAL -->
+  <div id="move-note-modal" class="fixed inset-0 z-[62] hidden bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto items-center justify-center">
+    <div class="surface-card rounded-2xl max-w-md w-full mx-auto p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-custom pb-3">
+        <div>
+          <h2 class="text-base font-bold">Move Study File</h2>
+          <p id="move-note-title-subtitle" class="text-xs text-muted-custom truncate max-w-[280px] mt-0.5">Select destination course and folder</p>
+        </div>
+        <button type="button" onclick="window.closeMoveNoteModal()" class="p-1.5 rounded-lg surface-alt text-xs font-bold">✕</button>
+      </div>
+
+      <form id="move-note-form" class="space-y-3.5">
+        <input type="hidden" id="move-note-id" value="" />
+        <div>
+          <label for="move-note-subject-select" class="block text-xs font-semibold mb-1">Destination Course *</label>
+          <select id="move-note-subject-select" required class="w-full px-3.5 py-2.5 rounded-xl border border-custom surface-alt text-xs sm:text-sm font-medium"></select>
+        </div>
+        <div>
+          <label for="move-note-folder-select" class="block text-xs font-semibold mb-1">Destination Folder</label>
+          <select id="move-note-folder-select" class="w-full px-3.5 py-2.5 rounded-xl border border-custom surface-alt text-xs sm:text-sm font-medium">
+            <option value="">Subject Root (No Folder)</option>
+          </select>
+        </div>
+        <div>
+          <label for="move-note-new-folder-input" class="block text-xs font-semibold mb-1">Or Create New Folder &amp; Move Here (Optional)</label>
+          <input id="move-note-new-folder-input" type="text" placeholder="Leave empty to use selected folder above" class="w-full px-3.5 py-2.5 rounded-xl border border-custom surface-alt text-sm" />
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" onclick="window.closeMoveNoteModal()" class="px-4 py-2.5 rounded-xl border border-custom surface-alt text-xs font-semibold">Cancel</button>
+          <button type="submit" class="btn-accent px-4 py-2.5 rounded-xl text-xs font-semibold">Move File</button>
         </div>
       </form>
     </div>
@@ -1217,6 +1292,8 @@
       currentUser: null,
       activeReaderNoteId: null,
       pendingUploadFiles: [],
+      selectedAdminNoteIds: new Set(),
+      draggingNoteId: null,
       titleManuallyEdited: false,
       navHistory: [],
       db: null,
@@ -1639,6 +1716,7 @@
       const target = e.state;
       if (!target || !target.seStudyDeck) {
         window.closeConfirmModal({ skipHistory: true });
+        window.closeMoveNoteModal({ skipHistory: true });
         window.closeFolderModal({ skipHistory: true });
         window.closeContactDeveloperModal({ skipHistory: true });
         window.closeAdminLoginModal({ skipHistory: true });
@@ -1652,6 +1730,7 @@
       }
 
       if (target.activeModal !== "confirm") window.closeConfirmModal({ skipHistory: true });
+      if (target.activeModal !== "move-note") window.closeMoveNoteModal({ skipHistory: true });
       if (target.activeModal !== "folder") window.closeFolderModal({ skipHistory: true });
       if (target.activeModal !== "contact") window.closeContactDeveloperModal({ skipHistory: true });
       if (target.activeModal !== "admin-login") window.closeAdminLoginModal({ skipHistory: true });
@@ -1831,6 +1910,7 @@
     async function deleteNoteFromCloud(noteId) {
       const target = state.notes.find((n) => n.id === noteId);
       state.notes = state.notes.filter((n) => n.id !== noteId);
+      state.selectedAdminNoteIds.delete(noteId);
       LocalPersistence.saveCache();
       await LocalPersistence.deleteBlob(noteId);
 
@@ -1904,7 +1984,6 @@
     }
 
     async function initCloudStorage() {
-      // Prevent noisy Firestore SDK internal retry console errors when offline or inside restricted iframes
       try {
         setLogLevel("silent");
       } catch (_) {}
@@ -1934,7 +2013,6 @@
         return;
       }
 
-      // If Firestore does not connect within 10s, cleanly indicate Local Cache Mode instead of hanging
       const connectWatchdog = setTimeout(() => {
         if (!state.cloudConnected) {
           updateSyncIndicator(false, "Local Cache Mode");
@@ -1945,8 +2023,6 @@
         const app = initializeApp(firebaseConfig);
         state.auth = getAuth(app);
 
-        // Force XHR long-polling instead of WebChannel fetch streams to prevent [code=unavailable] errors
-        // on campus/proxy networks and embedded preview iframes
         try {
           state.db = initializeFirestore(app, {
             experimentalForceLongPolling: true,
@@ -2551,10 +2627,10 @@
               ${
                 canManageFolders
                   ? `<div class="pt-2.5 border-t border-custom flex items-center justify-end gap-2" onclick="event.stopPropagation()">
-                      <button type="button" onclick="window.openEditFolderModal('${f.id}')" class="px-2.5 py-1.5 rounded-xl border border-custom surface-alt hover:border-[var(--accent-primary)] text-[11px] font-semibold transition">
+                      <button type="button" onclick="window.openEditFolderModal('${f.id}')" class="px-2.5 py-1.5 rounded-xl border border-custom surface-card hover:border-[var(--accent-primary)] text-[11px] font-semibold transition">
                         Rename
                       </button>
-                      <button type="button" onclick="window.confirmDeleteFolder('${f.id}')" class="px-2.5 py-1.5 rounded-xl bg-red-600/10 hover:bg-red-600 text-red-600 hover:text-white border border-red-500/30 text-[11px] font-semibold transition">
+                      <button type="button" onclick="window.confirmDeleteFolder('${f.id}')" class="px-2.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold transition">
                         Delete
                       </button>
                     </div>`
@@ -2685,21 +2761,24 @@
                 ${
                   canEdit || canDelete
                     ? `<div class="pt-2 border-t border-custom/70 flex items-center justify-between gap-2 flex-wrap">
-                        <span class="text-[11px] font-semibold text-muted-custom">Admin Actions</span>
+                        <span class="text-[11px] font-semibold text-muted-custom">Manage File</span>
                         <div class="flex items-center gap-1.5 flex-wrap">
                           ${
                             canEdit
-                              ? `<button type="button" onclick="window.togglePinNote('${n.id}')" class="px-2.5 py-1.5 rounded-xl border border-custom surface-alt hover:border-[var(--accent-primary)] text-[11px] font-semibold transition">
+                              ? `<button type="button" onclick="window.openMoveNoteModal('${n.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card hover:border-[var(--accent-primary)] text-xs font-semibold transition">
+                                  Move
+                                </button>
+                                <button type="button" onclick="window.togglePinNote('${n.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card hover:border-[var(--accent-primary)] text-xs font-semibold transition">
                                   ${n.pinned ? "Unpin" : "Pin"}
                                 </button>
-                                <button type="button" onclick="window.openEditNoteEditor('${n.id}')" class="px-2.5 py-1.5 rounded-xl border border-custom surface-alt hover:border-[var(--accent-primary)] text-[11px] font-semibold transition">
+                                <button type="button" onclick="window.openEditNoteEditor('${n.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card hover:border-[var(--accent-primary)] text-xs font-semibold transition">
                                   Edit
                                 </button>`
                               : ""
                           }
                           ${
                             canDelete
-                              ? `<button type="button" onclick="window.confirmDeleteNote('${n.id}')" class="px-2.5 py-1.5 rounded-xl bg-red-600/10 hover:bg-red-600 text-red-600 hover:text-white border border-red-500/30 text-[11px] font-semibold transition">
+                              ? `<button type="button" onclick="window.confirmDeleteNote('${n.id}')" class="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition">
                                   Delete
                                 </button>`
                               : ""
@@ -2779,6 +2858,8 @@
       document.getElementById("print-course-title").textContent = course.title;
       document.getElementById("print-folder-path").textContent = folderPath;
 
+      const moveBtn = document.getElementById("reader-admin-move-btn");
+      if (moveBtn) moveBtn.classList.toggle("hidden", !canCurrentUserUploadNotes());
       const editBtn = document.getElementById("reader-admin-edit-btn");
       editBtn.classList.toggle("hidden", !canCurrentUserUploadNotes());
       const deleteBtn = document.getElementById("reader-admin-delete-btn");
@@ -2983,6 +3064,13 @@
       window.downloadNoteDirectly(state.activeReaderNoteId);
     };
 
+    window.moveActiveNoteFromReader = function() {
+      const noteId = state.activeReaderNoteId;
+      if (noteId) {
+        window.openMoveNoteModal(noteId);
+      }
+    };
+
     window.editActiveNoteFromReader = function() {
       const noteId = state.activeReaderNoteId;
       window.closeReaderModal({ skipHistory: true });
@@ -3160,7 +3248,7 @@
     const workspaceOverlay = document.getElementById("workspace-drop-overlay");
     let workspaceDragCounter = 0;
     window.addEventListener("dragenter", (e) => {
-      if (!canCurrentUserUploadNotes()) return;
+      if (!canCurrentUserUploadNotes() || state.draggingNoteId) return;
       if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes("Files")) {
         workspaceDragCounter++;
         workspaceOverlay.classList.remove("hidden");
@@ -3175,13 +3263,13 @@
       }
     });
     window.addEventListener("dragover", (e) => {
-      if (canCurrentUserUploadNotes()) e.preventDefault();
+      if (canCurrentUserUploadNotes() && !state.draggingNoteId) e.preventDefault();
     });
     window.addEventListener("drop", (e) => {
       workspaceDragCounter = 0;
       workspaceOverlay.classList.add("hidden");
       workspaceOverlay.classList.remove("flex");
-      if (!canCurrentUserUploadNotes()) return;
+      if (!canCurrentUserUploadNotes() || state.draggingNoteId) return;
       if (e.target && dropzone && dropzone.contains(e.target)) return;
       if (e.dataTransfer?.files?.length) {
         e.preventDefault();
@@ -3534,6 +3622,7 @@
         "Are you sure you want to sign out of your admin session?",
         () => {
           state.currentUser = null;
+          state.selectedAdminNoteIds.clear();
           LocalPersistence.saveSession(null);
           window.closeAdminPanel({ skipHistory: true });
           renderAll();
@@ -3626,12 +3715,14 @@
     };
 
     // ==========================================================================
-    // 10. COURSE/FOLDER DROPDOWNS, FOLDER CRUD & ADMIN MANAGER LISTS
+    // 10. COURSE/FOLDER DROPDOWNS, FOLDER ARRANGING, DRAG-DROP & ADMIN LISTS
     // ==========================================================================
     function populateCourseSelects() {
       const manageSubj = document.getElementById("admin-manage-subject-filter");
       const noteSubj = document.getElementById("note-course-select");
       const folderSubj = document.getElementById("folder-subject-select");
+      const moveSubj = document.getElementById("move-note-subject-select");
+      const bulkSubj = document.getElementById("admin-bulk-target-subject");
 
       const optionsHtml = COURSES.map(
         (c) => `<option value="${c.code}">${escapeHtml(c.code)} — ${escapeHtml(c.shortTitle)}</option>`
@@ -3652,6 +3743,17 @@
         folderSubj.innerHTML = optionsHtml;
         folderSubj.value = COURSES.some((c) => c.code === prev) ? prev : COURSES[0].code;
       }
+      if (moveSubj) {
+        const prev = moveSubj.value || COURSES[0].code;
+        moveSubj.innerHTML = optionsHtml;
+        moveSubj.value = COURSES.some((c) => c.code === prev) ? prev : COURSES[0].code;
+      }
+      if (bulkSubj) {
+        const prev = bulkSubj.value || (state.selectedSubject !== "ALL" ? state.selectedSubject : COURSES[0].code);
+        bulkSubj.innerHTML = optionsHtml;
+        bulkSubj.value = COURSES.some((c) => c.code === prev) ? prev : COURSES[0].code;
+        updateBulkTargetFolderDropdown();
+      }
     }
 
     function updateNoteFolderDropdown() {
@@ -3665,6 +3767,40 @@
         `<option value="">Subject Root (No Folder)</option>` +
         subjectFolders
           .map((f) => `<option value="${f.id}">${escapeHtml(getFolderPathLabel(subjectCode, f.id))}</option>`)
+          .join("");
+      if (subjectFolders.some((f) => f.id === prev)) {
+        folderEl.value = prev;
+      }
+    }
+
+    function updateMoveModalFolderDropdown() {
+      const subjEl = document.getElementById("move-note-subject-select");
+      const folderEl = document.getElementById("move-note-folder-select");
+      if (!subjEl || !folderEl) return;
+      const subjectCode = subjEl.value;
+      const prev = folderEl.value;
+      const subjectFolders = state.folders.filter((f) => f.subjectCode === subjectCode);
+      folderEl.innerHTML =
+        `<option value="">Subject Root (No Folder)</option>` +
+        subjectFolders
+          .map((f) => `<option value="${f.id}">📁 ${escapeHtml(getFolderPathLabel(subjectCode, f.id))}</option>`)
+          .join("");
+      if (subjectFolders.some((f) => f.id === prev)) {
+        folderEl.value = prev;
+      }
+    }
+
+    function updateBulkTargetFolderDropdown() {
+      const subjEl = document.getElementById("admin-bulk-target-subject");
+      const folderEl = document.getElementById("admin-bulk-target-folder");
+      if (!subjEl || !folderEl) return;
+      const subjectCode = subjEl.value;
+      const prev = folderEl.value;
+      const subjectFolders = state.folders.filter((f) => f.subjectCode === subjectCode);
+      folderEl.innerHTML =
+        `<option value="">Subject Root (No Folder)</option>` +
+        subjectFolders
+          .map((f) => `<option value="${f.id}">📁 ${escapeHtml(getFolderPathLabel(subjectCode, f.id))}</option>`)
           .join("");
       if (subjectFolders.some((f) => f.id === prev)) {
         folderEl.value = prev;
@@ -3703,12 +3839,220 @@
       }
     }
 
+    window.moveNoteToFolderDirectly = async function(noteId, targetFolderId, targetSubjectCode = null) {
+      if (!canCurrentUserUploadNotes()) return;
+      const note = state.notes.find((n) => n.id === noteId);
+      if (!note) return;
+
+      const newFolderId = targetFolderId || null;
+      const folderObj = newFolderId ? getFolderById(newFolderId) : null;
+      const newSubject = folderObj ? folderObj.subjectCode : targetSubjectCode || note.subjectCode;
+
+      if (note.folderId === newFolderId && note.subjectCode === newSubject) return;
+
+      await saveNoteToCloud({
+        ...note,
+        subjectCode: newSubject,
+        folderId: newFolderId,
+        updatedAt: Date.now()
+      });
+
+      renderAll();
+      const destLabel = folderObj
+        ? `${newSubject} / ${getFolderPathLabel(newSubject, folderObj.id)}`
+        : `${newSubject} / Root`;
+      showToast(`Moved "${note.title}" → ${destLabel}`, "success");
+    };
+
+    window.openMoveNoteModal = function(noteId, opts = {}) {
+      if (!canCurrentUserUploadNotes()) return;
+      const note = state.notes.find((n) => n.id === noteId);
+      if (!note) return;
+      populateCourseSelects();
+      document.getElementById("move-note-id").value = note.id;
+      document.getElementById("move-note-title-subtitle").textContent = note.title || "Study File";
+      document.getElementById("move-note-subject-select").value = note.subjectCode;
+      updateMoveModalFolderDropdown();
+      document.getElementById("move-note-folder-select").value = note.folderId || "";
+      document.getElementById("move-note-new-folder-input").value = "";
+
+      const modal = document.getElementById("move-note-modal");
+      const wasHidden = modal.classList.contains("hidden");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+      if (wasHidden && !opts.skipHistory) {
+        pushBrowserHistoryEntry({ activeModal: "move-note" });
+      }
+    };
+
+    window.closeMoveNoteModal = function(opts = {}) {
+      const modal = document.getElementById("move-note-modal");
+      const wasOpen = modal && !modal.classList.contains("hidden");
+      if (modal) {
+        modal.classList.add("hidden");
+        modal.classList.remove("flex");
+      }
+      if (wasOpen && !opts.skipHistory) {
+        popHistoryIfMatches((h) => h.activeModal === "move-note");
+      }
+    };
+
+    document.getElementById("move-note-subject-select").addEventListener("change", () => {
+      updateMoveModalFolderDropdown();
+    });
+
+    document.getElementById("move-note-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!canCurrentUserUploadNotes()) return;
+      const noteId = document.getElementById("move-note-id").value.trim();
+      const subjectCode = document.getElementById("move-note-subject-select").value;
+      let folderId = document.getElementById("move-note-folder-select").value || null;
+      const newFolderName = document.getElementById("move-note-new-folder-input").value.trim();
+
+      if (newFolderName) {
+        const newFolder = {
+          id: generateId("folder"),
+          subjectCode,
+          parentId: folderId,
+          name: newFolderName,
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        };
+        await saveFolderToCloud(newFolder);
+        folderId = newFolder.id;
+      }
+
+      window.closeMoveNoteModal({ skipHistory: true });
+      await window.moveNoteToFolderDirectly(noteId, folderId, subjectCode);
+
+      if (state.activeReaderNoteId === noteId) {
+        const updatedNote = state.notes.find((n) => n.id === noteId);
+        if (updatedNote) {
+          document.getElementById("reader-course-badge").textContent = updatedNote.subjectCode;
+          document.getElementById("reader-folder-pill").textContent = getFolderPathLabel(
+            updatedNote.subjectCode,
+            updatedNote.folderId
+          );
+        }
+      }
+    });
+
+    // Admin Panel Bulk Selection & Drag-and-Drop Arranging
+    function updateAdminBulkArrangeBar() {
+      const bar = document.getElementById("admin-bulk-arrange-bar");
+      const countLbl = document.getElementById("admin-bulk-count-label");
+      const selCount = state.selectedAdminNoteIds.size;
+      if (!bar) return;
+
+      if (selCount > 0 && canCurrentUserUploadNotes()) {
+        bar.classList.remove("hidden");
+        if (countLbl) {
+          countLbl.textContent = `${selCount} file${selCount === 1 ? "" : "s"} selected`;
+        }
+        updateBulkTargetFolderDropdown();
+      } else {
+        bar.classList.add("hidden");
+      }
+    }
+
+    window.toggleAdminNoteSelection = function(noteId, checked) {
+      if (checked) state.selectedAdminNoteIds.add(noteId);
+      else state.selectedAdminNoteIds.delete(noteId);
+      updateAdminBulkArrangeBar();
+    };
+
+    window.toggleSelectAllAdminNotes = function(checked) {
+      const boxes = document.querySelectorAll(".admin-note-select-cb");
+      boxes.forEach((cb) => {
+        cb.checked = checked;
+        const id = cb.getAttribute("data-note-id");
+        if (!id) return;
+        if (checked) state.selectedAdminNoteIds.add(id);
+        else state.selectedAdminNoteIds.delete(id);
+      });
+      updateAdminBulkArrangeBar();
+    };
+
+    window.clearAdminNoteSelection = function() {
+      state.selectedAdminNoteIds.clear();
+      const selectAllCb = document.getElementById("admin-select-all-checkbox");
+      if (selectAllCb) selectAllCb.checked = false;
+      document.querySelectorAll(".admin-note-select-cb").forEach((cb) => {
+        cb.checked = false;
+      });
+      updateAdminBulkArrangeBar();
+    };
+
+    window.executeBulkMoveNotes = async function() {
+      if (!canCurrentUserUploadNotes()) return;
+      const ids = Array.from(state.selectedAdminNoteIds);
+      if (ids.length === 0) return;
+
+      const targetSubject = document.getElementById("admin-bulk-target-subject").value;
+      const targetFolder = document.getElementById("admin-bulk-target-folder").value || null;
+
+      for (const noteId of ids) {
+        const note = state.notes.find((n) => n.id === noteId);
+        if (!note) continue;
+        await saveNoteToCloud({
+          ...note,
+          subjectCode: targetSubject,
+          folderId: targetFolder,
+          updatedAt: Date.now()
+        });
+      }
+
+      state.selectedAdminNoteIds.clear();
+      renderAll();
+      const destLabel = targetFolder
+        ? `${targetSubject} / ${getFolderPathLabel(targetSubject, targetFolder)}`
+        : `${targetSubject} / Root`;
+      showToast(`Arranged ${ids.length} file${ids.length === 1 ? "" : "s"} → ${destLabel}`, "success");
+    };
+
+    window.onAdminNoteDragStart = function(e, noteId) {
+      state.draggingNoteId = noteId;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", noteId);
+    };
+
+    window.onAdminNoteDragEnd = function() {
+      state.draggingNoteId = null;
+      document.querySelectorAll(".folder-drop-target.drag-over").forEach((el) => el.classList.remove("drag-over"));
+    };
+
+    window.onAdminFolderDragOver = function(e, el) {
+      if (!state.draggingNoteId) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      el.classList.add("drag-over");
+    };
+
+    window.onAdminFolderDragLeave = function(el) {
+      el.classList.remove("drag-over");
+    };
+
+    window.onAdminFolderDrop = async function(e, el, targetFolderId, targetSubjectCode) {
+      e.preventDefault();
+      el.classList.remove("drag-over");
+      const noteId = state.draggingNoteId || e.dataTransfer.getData("text/plain");
+      state.draggingNoteId = null;
+      if (!noteId) return;
+      await window.moveNoteToFolderDirectly(noteId, targetFolderId, targetSubjectCode);
+    };
+
+    document.getElementById("admin-bulk-target-subject").addEventListener("change", () => {
+      updateBulkTargetFolderDropdown();
+    });
+
     function renderAdminManagerLists() {
       const subjEl = document.getElementById("admin-manage-subject-filter");
       const folderEl = document.getElementById("admin-manage-folder-filter");
       const searchEl = document.getElementById("admin-manage-search");
       const foldersListEl = document.getElementById("admin-folders-list");
       const notesListEl = document.getElementById("admin-notes-list");
+      const selectAllWrap = document.getElementById("admin-select-all-wrap");
+      const selectAllCb = document.getElementById("admin-select-all-checkbox");
       if (!foldersListEl || !notesListEl) return;
 
       updateAdminManageFolderFilter();
@@ -3721,6 +4065,8 @@
       const canEdit = canCurrentUserUploadNotes();
       const canDelete = canCurrentUserDeleteNotes();
 
+      if (selectAllWrap) selectAllWrap.classList.toggle("hidden", !canEdit);
+
       const filteredFolders = state.folders.filter((f) => {
         if (subjFilter !== "ALL" && f.subjectCode !== subjFilter) return false;
         if (folderFilter !== "ALL" && folderFilter !== "ROOT" && f.id !== folderFilter && f.parentId !== folderFilter) return false;
@@ -3728,29 +4074,47 @@
         return true;
       });
 
-      if (filteredFolders.length === 0) {
+      const rootDropCardHtml =
+        canEdit && subjFilter !== "ALL"
+          ? `<div ondragover="window.onAdminFolderDragOver(event, this)" ondragleave="window.onAdminFolderDragLeave(this)" ondrop="window.onAdminFolderDrop(event, this, '', '${subjFilter}')"
+              class="folder-drop-target p-3 rounded-xl border border-dashed border-custom surface-card flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-accent">${escapeHtml(subjFilter)}</span>
+                <p class="text-xs font-bold truncate mt-1">📂 Subject Root (Drop here to move out of folders)</p>
+              </div>
+            </div>`
+          : "";
+
+      if (filteredFolders.length === 0 && !rootDropCardHtml) {
         foldersListEl.innerHTML = `<p class="text-xs text-muted-custom col-span-full">No folders match this filter.</p>`;
       } else {
-        foldersListEl.innerHTML = filteredFolders
-          .map(
-            (f) => `
-            <div class="p-3 rounded-xl border border-custom surface-alt flex items-center justify-between gap-2">
-              <div class="min-w-0">
-                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-accent">${escapeHtml(f.subjectCode)}</span>
-                <p class="text-xs font-bold truncate mt-1">📁 ${escapeHtml(getFolderPathLabel(f.subjectCode, f.id))}</p>
+        foldersListEl.innerHTML =
+          rootDropCardHtml +
+          filteredFolders
+            .map((f) => {
+              const count = state.notes.filter((n) => n.folderId === f.id).length;
+              return `
+              <div ondragover="window.onAdminFolderDragOver(event, this)" ondragleave="window.onAdminFolderDragLeave(this)" ondrop="window.onAdminFolderDrop(event, this, '${f.id}', '${f.subjectCode}')"
+                class="folder-drop-target p-3 rounded-xl border border-custom surface-alt flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5">
+                    <span class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-accent">${escapeHtml(f.subjectCode)}</span>
+                    <span class="text-[10px] text-muted-custom">${count} file${count === 1 ? "" : "s"}</span>
+                  </div>
+                  <p class="text-xs font-bold truncate mt-1">📁 ${escapeHtml(getFolderPathLabel(f.subjectCode, f.id))}</p>
+                </div>
+                ${
+                  canFolders
+                    ? `<div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" onclick="window.openEditFolderModal('${f.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card text-[11px] font-semibold">Rename</button>
+                        <button type="button" onclick="window.confirmDeleteFolder('${f.id}')" class="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold">Delete</button>
+                      </div>`
+                    : ""
+                }
               </div>
-              ${
-                canFolders
-                  ? `<div class="flex items-center gap-1.5 shrink-0">
-                      <button type="button" onclick="window.openEditFolderModal('${f.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card text-[11px] font-semibold">Rename</button>
-                      <button type="button" onclick="window.confirmDeleteFolder('${f.id}')" class="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold">Delete</button>
-                    </div>`
-                  : ""
-              }
-            </div>
-          `
-          )
-          .join("");
+            `;
+            })
+            .join("");
       }
 
       const filteredNotes = state.notes.filter((n) => {
@@ -3761,34 +4125,76 @@
         return true;
       });
 
+      if (selectAllCb) {
+        selectAllCb.checked =
+          filteredNotes.length > 0 && filteredNotes.every((n) => state.selectedAdminNoteIds.has(n.id));
+      }
+
       if (filteredNotes.length === 0) {
         notesListEl.innerHTML = `<p class="text-xs text-muted-custom">No study files match this filter.</p>`;
       } else {
         notesListEl.innerHTML = filteredNotes
           .map((n) => {
             const cat = inferFileCategory(n);
+            const isChecked = state.selectedAdminNoteIds.has(n.id);
+            const subjectFolders = state.folders.filter((f) => f.subjectCode === n.subjectCode);
+            const folderOptionsHtml =
+              `<option value="" ${!n.folderId ? "selected" : ""}>📁 Root</option>` +
+              subjectFolders
+                .map(
+                  (f) =>
+                    `<option value="${f.id}" ${n.folderId === f.id ? "selected" : ""}>📁 ${escapeHtml(
+                      getFolderPathLabel(n.subjectCode, f.id)
+                    )}</option>`
+                )
+                .join("");
+
             return `
-              <div class="p-3 rounded-xl border border-custom surface-alt flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                <div class="min-w-0">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-accent">${escapeHtml(n.subjectCode)}</span>
-                    <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${cat.colorClass}">${cat.label}</span>
-                    ${n.pinned ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-600">Pinned</span>` : ""}
-                    <span class="text-[11px] text-muted-custom">📁 ${escapeHtml(getFolderPathLabel(n.subjectCode, n.folderId))}</span>
-                  </div>
-                  <p class="text-xs font-bold truncate mt-1">${escapeHtml(n.title)}</p>
-                </div>
-                <div class="flex items-center gap-1.5 flex-wrap shrink-0">
-                  <button type="button" onclick="window.closeAdminPanel({ skipHistory: true }); window.openNoteReader('${n.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card text-[11px] font-semibold">Open</button>
+              <div draggable="${canEdit ? "true" : "false"}"
+                ondragstart="window.onAdminNoteDragStart(event, '${n.id}')"
+                ondragend="window.onAdminNoteDragEnd()"
+                class="p-3 rounded-xl border border-custom surface-alt flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div class="flex items-start gap-2.5 min-w-0 flex-1">
                   ${
                     canEdit
-                      ? `<button type="button" onclick="window.togglePinNote('${n.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card text-[11px] font-semibold">${n.pinned ? "Unpin" : "Pin"}</button>
+                      ? `<div class="flex items-center gap-1.5 pt-0.5 shrink-0">
+                          <span title="Drag onto a folder above to arrange" class="cursor-grab text-muted-custom select-none text-sm leading-none">⋮⋮</span>
+                          <input type="checkbox" data-note-id="${n.id}" ${isChecked ? "checked" : ""}
+                            onchange="window.toggleAdminNoteSelection('${n.id}', this.checked)"
+                            class="admin-note-select-cb rounded" />
+                        </div>`
+                      : ""
+                  }
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-accent">${escapeHtml(n.subjectCode)}</span>
+                      <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${cat.colorClass}">${cat.label}</span>
+                      ${n.pinned ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-600">Pinned</span>` : ""}
+                      <span class="text-[11px] text-muted-custom">${formatDateShort(n.updatedAt || n.createdAt)}</span>
+                    </div>
+                    <p class="text-xs font-bold truncate mt-1">${escapeHtml(n.title)}</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 flex-wrap shrink-0">
+                  ${
+                    canEdit
+                      ? `<select aria-label="Move to folder" onchange="window.moveNoteToFolderDirectly('${n.id}', this.value)"
+                          class="max-w-[175px] px-2 py-1.5 rounded-lg border border-custom surface-card text-[11px] font-semibold">
+                          ${folderOptionsHtml}
+                        </select>`
+                      : ""
+                  }
+                  <button type="button" onclick="window.closeAdminPanel({ skipHistory: true }); window.openNoteReader('${n.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card text-[11px] font-semibold">View</button>
+                  ${
+                    canEdit
+                      ? `<button type="button" onclick="window.openMoveNoteModal('${n.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card text-[11px] font-semibold">Move</button>
+                         <button type="button" onclick="window.togglePinNote('${n.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card text-[11px] font-semibold">${n.pinned ? "Unpin" : "Pin"}</button>
                          <button type="button" onclick="window.openEditNoteEditor('${n.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card text-[11px] font-semibold">Edit</button>`
                       : ""
                   }
                   ${
                     canDelete
-                      ? `<button type="button" onclick="window.confirmDeleteNote('${n.id}')" class="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold">Delete</button>`
+                      ? `<button type="button" onclick="window.confirmDeleteNote('${n.id}')" class="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold">Delete</button>`
                       : ""
                   }
                 </div>
@@ -3797,6 +4203,8 @@
           })
           .join("");
       }
+
+      updateAdminBulkArrangeBar();
     }
 
     document.getElementById("note-course-select").addEventListener("change", () => updateNoteFolderDropdown());
