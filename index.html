@@ -912,7 +912,7 @@
           </div>
         </div>
 
-        <!-- TAB 2: ADD / EDIT STUDY FILE (PDF, WORD, EXCEL, PHOTO, VIDEO + GOOGLE DRIVE CLOUD LINK) -->
+        <!-- TAB 2: ADD / EDIT STUDY FILE (PDF, WORD, EXCEL, PHOTO, VIDEO + CLOUD / GITHUB RELEASES LINK) -->
         <div id="admin-tab-editor" class="hidden">
           <form id="note-editor-form" class="space-y-4">
             <input type="hidden" id="edit-note-id" value="" />
@@ -954,8 +954,8 @@
             <!-- Drag & Drop / Copy-Paste Multi-Format Upload Zone -->
             <div class="space-y-2">
               <div class="flex items-center justify-between flex-wrap gap-2">
-                <label class="block text-xs font-semibold">Option 1: Direct Upload (PDF, Word .docx, Excel .xlsx, Photos, Videos)</label>
-                <span class="text-[11px] text-muted-custom">Supports multiple files &amp; Ctrl+V paste</span>
+                <label class="block text-xs font-semibold">Option 1: Direct Cloud Upload via Built-in Firestore Chunking (Up to 65 MB / file)</label>
+                <span class="text-[11px] text-muted-custom">Supports 50 MB+ textbooks, multiple files &amp; Ctrl+V paste</span>
               </div>
               <div id="pdf-dropzone" tabindex="0" role="button" aria-label="Drag and drop files, paste with Ctrl+V, or click to browse"
                 class="pdf-dropzone rounded-2xl p-6 sm:p-7 text-center cursor-pointer flex flex-col items-center justify-center gap-2.5">
@@ -981,7 +981,7 @@
                     Paste Copied File(s) (Ctrl+V)
                   </button>
                 </div>
-                <p id="pdf-limit-hint" class="text-[11px] text-muted-custom">Files ≤ 750 KB sync directly to all devices via Free Cloud &bull; For larger files (>750 KB), use Option 2 below</p>
+                <p id="pdf-limit-hint" class="text-[11px] text-muted-custom">Files up to 65 MB sync directly to all devices via Built-in Firestore Chunking &bull; Use Option 2 for 65 MB+ videos</p>
               </div>
 
               <!-- Queued Files List (Supports Single & Batch Multi-File Uploads) -->
@@ -1000,17 +1000,17 @@
               </div>
             </div>
 
-            <!-- Option 2: Free Google Drive / OneDrive Link for Large Files (>750 KB, up to 15 GB Free) -->
+            <!-- Option 2: Free External Link for 65 MB+ Videos & Archives -->
             <div class="p-4 rounded-2xl border border-custom surface-alt space-y-2.5">
               <div class="flex items-center justify-between flex-wrap gap-1">
                 <label for="note-cloud-link-input" class="text-xs font-bold flex items-center gap-1.5">
-                  <span class="px-2 py-0.5 rounded-md badge-accent text-[10px] font-bold">FREE FOR LARGE FILES</span>
-                  Option 2: Google Drive / OneDrive Share Link (Textbooks, Videos &gt; 750 KB)
+                  <span class="px-2 py-0.5 rounded-md badge-accent text-[10px] font-bold">OPTIONAL FOR 65 MB+ VIDEOS</span>
+                  Option 2: GitHub Releases (2 GB/file), Google Drive, OneDrive, Dropbox, or Archive.org Link
                 </label>
                 <span class="text-[11px] text-muted-custom">100% Free &bull; Works on all phones &amp; laptops</span>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                <input id="note-cloud-link-input" type="url" placeholder="Paste Google Drive or OneDrive link (set access to 'Anyone with the link')..." class="sm:col-span-3 px-3.5 py-2.5 rounded-xl border border-custom surface-card text-xs sm:text-sm" />
+                <input id="note-cloud-link-input" type="url" placeholder="Paste GitHub Release asset link, Google Drive, OneDrive, Dropbox, or Archive.org link..." class="sm:col-span-3 px-3.5 py-2.5 rounded-xl border border-custom surface-card text-xs sm:text-sm" />
                 <select id="note-cloud-link-type" class="px-3 py-2.5 rounded-xl border border-custom surface-card text-xs font-semibold">
                   <option value="PDF">Format: PDF</option>
                   <option value="DOCX">Format: Word (.docx)</option>
@@ -1127,12 +1127,12 @@
   <div id="toast-container" class="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 z-[70] flex flex-col gap-2 sm:max-w-xs pointer-events-none"></div>
 
   <!-- ========================================================================
-       APPLICATION LOGIC, INDEXEDDB BLOB STORAGE & FREE FIRESTORE CLOUD SYNC
+       APPLICATION LOGIC, INDEXEDDB BLOB STORAGE & CHUNKED FIRESTORE SYNC
        ======================================================================== -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { initializeFirestore, getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import { initializeFirestore, getFirestore, collection, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     // Dynamically keep the sticky left sidebar aligned cleanly below the top navigation bar
     (function syncHeaderHeightVar() {
@@ -1176,8 +1176,11 @@
     // ==========================================================================
     // 1. PRIMARY ADMIN CREDENTIALS, MULTI-FORMAT LIMIT & 9 F-26 COURSES
     // ==========================================================================
-    const MAX_FILE_BYTES = 250 * 1024 * 1024; // 250.00 MB per file
-    const MAX_FREE_CLOUD_BYTES = 720 * 1024;  // ~720 KB fits cleanly inside 1 MB Firestore doc limit
+    const MAX_FILE_BYTES = 250 * 1024 * 1024;         // 250.00 MB per file (local IndexedDB)
+    const MAX_FREE_CLOUD_BYTES = 720 * 1024;          // ~720 KB single-document inline sync
+    const MAX_CHUNKED_CLOUD_BYTES = 65 * 1024 * 1024; // 65.00 MB multi-chunk Firestore cloud sync (supports 50 MB+ textbooks!)
+    const CHUNK_CHAR_SIZE = 650000;                   // ~650 KB per Firestore chunk document
+
     const PRIMARY_ADMIN_NAME = "Muhammad Abbas";
     const PRIMARY_EMAIL_DIGEST = "YWJiYXMxNDA3MDhAZ21haWwuY29t";
     const PRIMARY_PASS_DIGEST = "YWJiYXM1MTIxNA==";
@@ -1406,7 +1409,8 @@
             dataUrl: isSmallInline ? n.attachment.dataUrl : null,
             downloadUrl: n.attachment.downloadUrl || null,
             previewUrl: n.attachment.previewUrl || null,
-            isExternalLink: Boolean(n.attachment.isExternalLink)
+            isExternalLink: Boolean(n.attachment.isExternalLink),
+            chunkCount: Number(n.attachment.chunkCount || 0)
           }
         };
       });
@@ -1434,7 +1438,7 @@
     const SEED_NOTES = [];
 
     // ==========================================================================
-    // 5. HELPER UTILITIES, GOOGLE DRIVE PARSER & MULTI-FORMAT DETECTION
+    // 5. HELPER UTILITIES, CLOUD LINK NORMALIZER & MULTI-FORMAT DETECTION
     // ==========================================================================
     function showToast(message, type = "info") {
       const container = document.getElementById("toast-container");
@@ -1502,9 +1506,11 @@
       }
     }
 
-    // Convert Google Drive / OneDrive share URLs into both direct download & embedded preview URLs
+    // Normalize Google Drive, Dropbox, Internet Archive, GitHub Releases & OneDrive URLs
     function normalizeCloudShareUrl(rawUrl) {
       const url = String(rawUrl || "").trim();
+
+      // 1. Google Drive
       const driveMatch = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([a-zA-Z0-9_-]+)/);
       if (driveMatch && driveMatch[1]) {
         const fileId = driveMatch[1];
@@ -1514,6 +1520,37 @@
           providerLabel: "Google Drive"
         };
       }
+
+      // 2. Dropbox
+      if (url.includes("dropbox.com/")) {
+        const dlUrl = url.replace(/([?&])dl=0\b/, "$1dl=1");
+        const rawUrlPreview = url.replace(/([?&])dl=0\b/, "$1raw=1");
+        return {
+          previewUrl: rawUrlPreview.includes("raw=1") ? rawUrlPreview : url,
+          downloadUrl: dlUrl.includes("dl=1") ? dlUrl : `${url}${url.includes("?") ? "&" : "?"}dl=1`,
+          providerLabel: "Dropbox"
+        };
+      }
+
+      // 3. Internet Archive
+      const archiveMatch = url.match(/archive\.org\/details\/([^/?#]+)/);
+      if (archiveMatch && archiveMatch[1]) {
+        return {
+          previewUrl: `https://archive.org/embed/${archiveMatch[1]}`,
+          downloadUrl: url,
+          providerLabel: "Internet Archive"
+        };
+      }
+
+      // 4. GitHub Releases
+      if (url.includes("github.com/") && url.includes("/releases/download/")) {
+        return {
+          previewUrl: url,
+          downloadUrl: url,
+          providerLabel: "GitHub Release"
+        };
+      }
+
       return {
         previewUrl: url,
         downloadUrl: url,
@@ -1766,15 +1803,15 @@
     }
 
     // ==========================================================================
-    // 6. PERSISTENT STORAGE & FREE CLOUD FIRESTORE SYNC (DIRECT + DIAGNOSTICS)
+    // 6. PERSISTENT STORAGE & CHUNKED FIRESTORE CLOUD SYNC (UP TO 65 MB FREE)
     // ==========================================================================
     window.showSyncDiagnostic = function() {
       if (state.cloudReady) {
-        showToast("Connected to Live Cloud Sync (se-studydeck-au)!", "success");
+        showToast("Connected to Live Cloud Sync (se-studydeck-au) — supports 50 MB+ files (up to 65 MB) via Built-in Firestore Chunking!", "success");
         return;
       }
       if (state.lastCloudError.includes("permission-denied")) {
-        showToast("Firebase Firestore Rules are locked. Set Firestore Rules to 'allow read, write: if true;' and click Publish.", "error");
+        showToast("Firebase Firestore Rules are locked. Publish your Firestore Rules in Firebase Console.", "error");
         return;
       }
       if (state.lastCloudError.includes("unauthorized-domain")) {
@@ -1870,7 +1907,8 @@
                     dataUrl: prev.attachment.dataUrl || null,
                     downloadUrl: prev.attachment.downloadUrl || cn.attachment?.downloadUrl || null,
                     previewUrl: prev.attachment.previewUrl || cn.attachment?.previewUrl || null,
-                    isExternalLink: prev.attachment.isExternalLink || cn.attachment?.isExternalLink || false
+                    isExternalLink: prev.attachment.isExternalLink || cn.attachment?.isExternalLink || false,
+                    chunkCount: Number(cn.attachment?.chunkCount || prev.attachment?.chunkCount || 0)
                   }
                 };
               }
@@ -1960,7 +1998,7 @@
           }
         }, 10000);
 
-        // Attempt Anonymous Auth (needed if Firestore rules check request.auth != null)
+        // Attempt Anonymous Auth (needed when Firestore rules check request.auth != null)
         try {
           if (typeof __initial_auth_token !== "undefined" && __initial_auth_token) {
             const cred = await signInWithCustomToken(state.auth, __initial_auth_token);
@@ -1973,7 +2011,6 @@
           state.lastCloudError = String(authErr?.code || authErr?.message || "auth-error");
         }
 
-        // Always attach Firestore listeners (works immediately when rules allow read/write)
         attachFirestoreCloudListeners();
       } catch (initErr) {
         state.lastCloudError = String(initErr?.code || initErr?.message || "init-error");
@@ -1982,7 +2019,7 @@
       }
     }
 
-    // Write Helpers (Always persist locally immediately + sync to Free Firestore)
+    // Write Helpers (Always persist locally immediately + sync to Free Firestore with Fast Parallel Chunking)
     async function saveFolderToCloud(folderObj) {
       if (!canManageFolders()) return;
       const idx = state.folders.findIndex(f => f.id === folderObj.id);
@@ -2027,6 +2064,38 @@
       }
     }
 
+    async function uploadChunkedBlobToFirestore(noteId, fileBlob) {
+      if (!state.db || !fileBlob) return 0;
+      try {
+        const fullDataUrl = await readFileAsDataUrl(fileBlob);
+        const totalChunks = Math.ceil(fullDataUrl.length / CHUNK_CHAR_SIZE);
+        const BATCH_SIZE = 8; // Parallel batch uploads for fast 50 MB+ syncing
+
+        for (let start = 0; start < totalChunks; start += BATCH_SIZE) {
+          const end = Math.min(start + BATCH_SIZE, totalChunks);
+          const pct = Math.round((end / totalChunks) * 100);
+          if (totalChunks > 1) {
+            showToast(`Syncing to Cloud (${pct}% • ${end}/${totalChunks} chunks)...`, "info");
+          }
+          const batchPromises = [];
+          for (let i = start; i < end; i++) {
+            const slice = fullDataUrl.slice(i * CHUNK_CHAR_SIZE, (i + 1) * CHUNK_CHAR_SIZE);
+            batchPromises.push(
+              setDoc(
+                doc(state.db, "artifacts", state.appId, "public", "data", "f26_file_chunks", `${noteId}_chunk_${i}`),
+                { noteId, index: i, data: slice }
+              )
+            );
+          }
+          await Promise.all(batchPromises);
+        }
+        return totalChunks;
+      } catch (err) {
+        console.warn("Chunked cloud upload failed:", err);
+        return 0;
+      }
+    }
+
     async function saveNoteToCloud(noteObj, fileBlob = null) {
       if (!canUploadOrEditNotes()) return false;
       const cleanNote = {
@@ -2035,11 +2104,22 @@
         attachment: noteObj.attachment ? { ...noteObj.attachment } : null
       };
 
+      let chunkCount = Number(cleanNote.attachment?.chunkCount || 0);
+
       if (fileBlob) {
         const stored = await LocalPersistence.putPdfBlob(cleanNote.id, fileBlob);
         if (stored) cleanNote.hasBlob = true;
-        if (fileBlob.size > MAX_FREE_CLOUD_BYTES && !cleanNote.attachment?.downloadUrl) {
-          showToast("Saved in this browser! For >750 KB files to download on classmates' phones, paste a Google Drive link.", "info");
+
+        if (fileBlob.size > MAX_FREE_CLOUD_BYTES && fileBlob.size <= MAX_CHUNKED_CLOUD_BYTES && !cleanNote.attachment?.downloadUrl) {
+          if (state.db) {
+            chunkCount = await uploadChunkedBlobToFirestore(cleanNote.id, fileBlob);
+            if (cleanNote.attachment) {
+              cleanNote.attachment.chunkCount = chunkCount;
+              cleanNote.attachment.dataUrl = null;
+            }
+          }
+        } else if (fileBlob.size > MAX_CHUNKED_CLOUD_BYTES && !cleanNote.attachment?.downloadUrl) {
+          showToast("Saved in this browser! For >65 MB files to download on classmates' phones, paste a Google Drive or GitHub Releases link in Option 2.", "info");
         }
       }
 
@@ -2053,7 +2133,7 @@
       if (state.db) {
         const cloudNote = {
           ...cleanNote,
-          attachment: cleanNote.attachment ? { ...cleanNote.attachment } : null
+          attachment: cleanNote.attachment ? { ...cleanNote.attachment, chunkCount } : null
         };
         if (cloudNote.attachment && cloudNote.attachment.dataUrl && cloudNote.attachment.dataUrl.length > 960000) {
           cloudNote.attachment.dataUrl = null;
@@ -2065,6 +2145,9 @@
 
     async function deleteNoteFromCloud(noteId) {
       if (!canDeleteNotes()) return;
+      const targetNote = state.notes.find(n => n.id === noteId);
+      const chunkCount = Number(targetNote?.attachment?.chunkCount || 0);
+
       state.notes = state.notes.filter(n => n.id !== noteId);
       await LocalPersistence.deletePdfBlob(noteId);
       await persistCurrentStateToBrowser();
@@ -2072,6 +2155,15 @@
 
       if (state.db) {
         deleteDoc(doc(state.db, "artifacts", state.appId, "public", "data", "f26_lecture_notes", noteId)).catch(() => {});
+        if (chunkCount > 0) {
+          const deletePromises = [];
+          for (let i = 0; i < chunkCount; i++) {
+            deletePromises.push(
+              deleteDoc(doc(state.db, "artifacts", state.appId, "public", "data", "f26_file_chunks", `${noteId}_chunk_${i}`)).catch(() => {})
+            );
+          }
+          Promise.all(deletePromises).catch(() => {});
+        }
       }
     }
 
@@ -2606,7 +2698,7 @@
           if (q) {
             emptySubtitle.textContent = `No lecture notes or files matched "${state.searchQuery.trim()}". Try clearing or broadening your search.`;
           } else if (canUploadOrEditNotes()) {
-            emptySubtitle.textContent = "Click 'Upload Study File' to upload files or attach a Google Drive link.";
+            emptySubtitle.textContent = "Click 'Upload Study File' to drag & drop files up to 65 MB directly into the cloud.";
           } else {
             emptySubtitle.textContent = "No PDF, Word, Excel, Photo, or Video files have been uploaded to this section yet.";
           }
@@ -2694,11 +2786,52 @@
     }
 
     // ==========================================================================
-    // 9. MULTI-FORMAT STUDY FILE READER & DYNAMIC "SAVE AS <FILE>"
+    // 9. MULTI-FORMAT STUDY FILE READER & FAST BATCHED CLOUD RETRIEVAL
     // ==========================================================================
+    async function downloadChunkedBlobFromFirestore(note) {
+      const chunkCount = Number(note?.attachment?.chunkCount || 0);
+      if (!state.db || chunkCount <= 0) return null;
+
+      try {
+        const BATCH_SIZE = 15;
+        const parts = new Array(chunkCount);
+
+        for (let start = 0; start < chunkCount; start += BATCH_SIZE) {
+          const end = Math.min(start + BATCH_SIZE, chunkCount);
+          const pct = Math.round((end / chunkCount) * 100);
+          if (chunkCount > 1) {
+            showToast(`Loading ${note.attachment?.name || "file"} from cloud (${pct}%)...`, "info");
+          }
+          const batchPromises = [];
+          for (let i = start; i < end; i++) {
+            batchPromises.push(
+              getDoc(doc(state.db, "artifacts", state.appId, "public", "data", "f26_file_chunks", `${note.id}_chunk_${i}`))
+            );
+          }
+          const snaps = await Promise.all(batchPromises);
+          for (let idx = 0; idx < snaps.length; idx++) {
+            if (!snaps[idx].exists()) return null;
+            parts[start + idx] = snaps[idx].data().data || "";
+          }
+        }
+
+        const fullDataUrl = parts.join("");
+        const blob = dataUrlToBlob(fullDataUrl);
+        if (blob) {
+          await LocalPersistence.putPdfBlob(note.id, blob);
+        }
+        return blob;
+      } catch (err) {
+        console.warn("Failed to reassemble cloud chunks:", err);
+        return null;
+      }
+    }
+
     async function resolveFileObjectUrlForNote(note) {
       if (!note) return null;
       const fileInfo = getFileCategoryInfo(note.attachment || { name: `${note.title}.pdf` });
+
+      // 1. Check local IndexedDB cache first (instant & 0 cloud reads)
       const storedBlob = await LocalPersistence.getPdfBlob(note.id);
       if (storedBlob) {
         const typedBlob = storedBlob.type
@@ -2710,6 +2843,8 @@
           isExternal: false
         };
       }
+
+      // 2. External Cloud Link (GitHub Releases, Google Drive, OneDrive, Dropbox, Archive.org)
       if (note.attachment?.downloadUrl) {
         return {
           previewUrl: note.attachment.previewUrl || note.attachment.downloadUrl,
@@ -2717,14 +2852,30 @@
           isExternal: true
         };
       }
+
+      // 3. Inline DataURL (files <= 720 KB)
       if (note.attachment?.dataUrl) {
         const converted = dataUrlToBlob(note.attachment.dataUrl);
         if (converted) {
+          await LocalPersistence.putPdfBlob(note.id, converted);
           const url = URL.createObjectURL(converted);
           return { previewUrl: url, downloadUrl: url, isExternal: false };
         }
         return { previewUrl: note.attachment.dataUrl, downloadUrl: note.attachment.dataUrl, isExternal: false };
       }
+
+      // 4. Chunked Firestore Cloud File (720 KB – 65 MB)
+      if (Number(note.attachment?.chunkCount || 0) > 0) {
+        const reassembledBlob = await downloadChunkedBlobFromFirestore(note);
+        if (reassembledBlob) {
+          const typedBlob = reassembledBlob.type
+            ? reassembledBlob
+            : new Blob([reassembledBlob], { type: fileInfo.defaultMime });
+          const url = URL.createObjectURL(typedBlob);
+          return { previewUrl: url, downloadUrl: url, isExternal: false };
+        }
+      }
+
       return null;
     }
 
@@ -2785,9 +2936,14 @@
             : "";
         openTabLink.href = resolved.previewUrl;
 
-        if (resolved.isExternal && resolved.previewUrl.includes("drive.google.com/file/d/")) {
+        const isEmbeddableIframe = resolved.isExternal && (
+          resolved.previewUrl.includes("drive.google.com/file/d/") ||
+          resolved.previewUrl.includes("archive.org/embed/")
+        );
+
+        if (isEmbeddableIframe) {
           attachPreview.innerHTML = `<iframe src="${resolved.previewUrl}" title="${escapeHtml(note.title)}" allow="autoplay" class="w-full h-[58dvh] sm:h-[70vh] rounded-lg border border-custom bg-white"></iframe>`;
-        } else if (fileInfo.kind === "pdf") {
+        } else if (fileInfo.kind === "pdf" && !resolved.isExternal) {
           attachPreview.innerHTML = `<iframe src="${resolved.previewUrl}" title="${escapeHtml(note.title)}" class="w-full h-[58dvh] sm:h-[70vh] rounded-lg border border-custom bg-white"></iframe>`;
         } else if (fileInfo.kind === "image" && !resolved.isExternal) {
           attachPreview.innerHTML = `
@@ -2795,7 +2951,7 @@
               <img src="${resolved.previewUrl}" alt="${escapeHtml(note.title)}" class="max-h-[60dvh] sm:max-h-[70vh] w-auto max-w-full rounded-lg object-contain shadow-xs" />
             </div>
           `;
-        } else if (fileInfo.kind === "video" && !resolved.isExternal) {
+        } else if (fileInfo.kind === "video") {
           attachPreview.innerHTML = `
             <video src="${resolved.previewUrl}" controls playsinline preload="metadata" class="w-full max-h-[58dvh] sm:max-h-[70vh] rounded-lg bg-black border border-custom shadow-xs"></video>
           `;
@@ -3543,7 +3699,7 @@
     };
 
     // ==========================================================================
-    // 13. MULTI-FORMAT STUDY FILE UPLOAD + FREE CLOUD LINK OPTION
+    // 13. MULTI-FORMAT STUDY FILE UPLOAD + FREE CLOUD / GITHUB RELEASES LINK
     // ==========================================================================
     function deriveCleanTitleFromFilename(filename) {
       return String(filename || "Study File")
@@ -3896,7 +4052,8 @@
           dataUrl: inlineDataUrl,
           downloadUrl: null,
           previewUrl: null,
-          isExternalLink: false
+          isExternalLink: false,
+          chunkCount: 0
         },
         updatedAt: Date.now(),
         authorName: state.currentUser?.name || "Course Admin"
@@ -3908,7 +4065,7 @@
           window.selectSubject(targetCourse);
         }
         const folderLabel = targetFolderId ? ` in "${getFolderPathString(targetFolderId)}"` : "";
-        showToast(`${verbLabel} & saved ${fileInfo.ext} file${folderLabel}!`, "success");
+        showToast(`${verbLabel} & synced ${fileInfo.ext} file${folderLabel}!`, "success");
       }
     }
 
@@ -4052,7 +4209,7 @@
       const cloudLinkRaw = (document.getElementById("note-cloud-link-input")?.value || "").trim();
       const cloudLinkExt = (document.getElementById("note-cloud-link-type")?.value || "PDF").toUpperCase();
 
-      // Case A: Google Drive / OneDrive Cloud Share Link (100% Free for Large Files >750 KB)
+      // Case A: GitHub Releases / Google Drive / OneDrive / Dropbox / Archive.org Link (100% Free for 65 MB+ Files)
       if (cloudLinkRaw && state.pendingPdfFiles.length === 0) {
         if (!mainTitleInput) {
           showToast("Please enter a Lecture Note / File Title for your cloud link.", "error");
@@ -4077,7 +4234,8 @@
             dataUrl: null,
             downloadUrl: normalized.downloadUrl,
             previewUrl: normalized.previewUrl,
-            isExternalLink: true
+            isExternalLink: true,
+            chunkCount: 0
           },
           updatedAt: Date.now(),
           authorName: state.currentUser?.name || "Course Admin"
@@ -4093,7 +4251,7 @@
       }
 
       if (state.pendingPdfFiles.length === 0) {
-        showToast("Please upload a file (Option 1) or paste a Google Drive / OneDrive link (Option 2).", "error");
+        showToast("Please upload a file (Option 1) or paste a cloud link (Option 2).", "error");
         return;
       }
 
@@ -4118,7 +4276,8 @@
             dataUrl: item.dataUrl || null,
             downloadUrl: item.downloadUrl || null,
             previewUrl: item.previewUrl || null,
-            isExternalLink: Boolean(item.isExternalLink)
+            isExternalLink: Boolean(item.isExternalLink),
+            chunkCount: Number(item.chunkCount || 0)
           },
           updatedAt: Date.now(),
           authorName: state.currentUser?.name || "Course Admin"
@@ -4185,7 +4344,8 @@
             dataUrl: item.dataUrl || null,
             downloadUrl: null,
             previewUrl: null,
-            isExternalLink: false
+            isExternalLink: false,
+            chunkCount: 0
           },
           updatedAt: Date.now() + i,
           authorName: state.currentUser?.name || "Course Admin"
@@ -4262,7 +4422,8 @@
                 dataUrl: embeddedDataUrl,
                 downloadUrl: n.attachment.downloadUrl || null,
                 previewUrl: n.attachment.previewUrl || null,
-                isExternalLink: Boolean(n.attachment.isExternalLink)
+                isExternalLink: Boolean(n.attachment.isExternalLink),
+                chunkCount: Number(n.attachment.chunkCount || 0)
               }
             : null
         });
