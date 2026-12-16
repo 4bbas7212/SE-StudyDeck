@@ -101,6 +101,7 @@
       input[type="password"],
       input[type="search"],
       input[type="url"],
+      input[type="tel"],
       select,
       textarea {
         font-size: 16px !important;
@@ -1176,29 +1177,30 @@
         credits: 1
       },
       {
-        code: "MT111",
-        title: "F-26-Calculus and Analytical Geometry-3096",
-        shortTitle: "Calculus & Analytical Geometry",
+        code: "EL170",
+        title: "F-26-Functional English-3096",
+        shortTitle: "Functional English",
         type: "Theory",
         credits: 3
       },
       {
-        code: "HU111",
-        title: "F-26-Functional English-3097",
-        shortTitle: "Functional English",
+        code: "HU124",
+        title: "F-26-Islamic Studies and Ethics-3097",
+        shortTitle: "Islamic Studies & Ethics",
         type: "Theory",
         credits: 2
       },
       {
-        code: "IS111",
-        title: "F-26-Islamic Studies-3098",
-        shortTitle: "Islamic Studies",
+        code: "HU115",
+        title: "F-26-Pakistan Studies-3098",
+        shortTitle: "Pakistan Studies",
         type: "Theory",
         credits: 2
       }
     ];
 
     const PRIMARY_ADMIN_NAME = "Muhammad Abbas";
+    const DEFAULT_DEVELOPER_PHONE = "+92 3268301972";
     const PRIMARY_EMAIL_DIGESTS = [
       "YWJiYXMxNDA3MDhAZ21haWwuY29t"
     ];
@@ -1248,7 +1250,8 @@
       appId: RESOLVED_APP_ID,
       cloudConnected: false,
       lastCloudError: null,
-      navHistory: []
+      navHistory: [],
+      developerPhone: DEFAULT_DEVELOPER_PHONE
     };
 
     // ==========================================================================
@@ -1332,7 +1335,8 @@
           const payload = {
             folders: state.folders,
             notes: state.notes,
-            authorizedEditors: state.authorizedEditors
+            authorizedEditors: state.authorizedEditors,
+            developerPhone: state.developerPhone || DEFAULT_DEVELOPER_PHONE
           };
           localStorage.setItem(this.CACHE_KEY, JSON.stringify(payload));
         } catch (_) {}
@@ -1348,6 +1352,11 @@
           if (Array.isArray(parsed.authorizedEditors)) {
             state.authorizedEditors = parsed.authorizedEditors;
             privateSecondaryAdminsRegistry = parsed.authorizedEditors;
+          }
+          if (typeof parsed.developerPhone === "string" && parsed.developerPhone.trim()) {
+            state.developerPhone = parsed.developerPhone.trim();
+          } else {
+            state.developerPhone = DEFAULT_DEVELOPER_PHONE;
           }
         } catch (_) {}
       },
@@ -1383,6 +1392,14 @@
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#39;");
+    }
+
+    function formatWhatsAppDigits(phoneStr) {
+      const digits = String(phoneStr || "").replace(/\D/g, "");
+      if (!digits) return "";
+      if (digits.startsWith("00")) return digits.slice(2);
+      if (digits.startsWith("0") && digits.length === 11) return `92${digits.slice(1)}`;
+      return digits;
     }
 
     function generateId(prefix = "item") {
@@ -1641,7 +1658,6 @@
           activeModal: null
         };
 
-        // Close any modals that shouldn't be open in target state
         if (target.activeModal !== "confirm") window.closeConfirmModal({ skipHistory: true });
         if (target.activeModal !== "folder") window.closeFolderModal({ skipHistory: true });
         if (target.activeModal !== "contact") window.closeContactDeveloperModal({ skipHistory: true });
@@ -1819,7 +1835,6 @@
 
       const task = (async () => {
         try {
-          // 1. Check local IndexedDB first
           const cachedBlob = await LocalPersistence.getBlob(note.id);
           if (cachedBlob && cachedBlob.size > 0) {
             return cachedBlob;
@@ -1974,6 +1989,25 @@
       }
     }
 
+    async function savePortalConfigToCloud(configPatch) {
+      if (typeof configPatch.developerPhone === "string") {
+        state.developerPhone = configPatch.developerPhone.trim() || DEFAULT_DEVELOPER_PHONE;
+      }
+      LocalPersistence.saveCache();
+
+      if (state.db) {
+        const basePath = getPublicDataBasePath();
+        await setDoc(
+          doc(state.db, ...basePath, "f26_settings", "portal_config"),
+          {
+            developerPhone: state.developerPhone,
+            updatedAt: Date.now()
+          },
+          { merge: true }
+        );
+      }
+    }
+
     async function initCloudStorage() {
       try {
         const app = initializeApp(firebaseConfig);
@@ -2023,7 +2057,6 @@
             LocalPersistence.saveCache();
             renderAll();
 
-            // Check if URL has ?note= parameter waiting to open
             const params = new URLSearchParams(window.location.search);
             const sharedNoteId = params.get("note");
             if (sharedNoteId && !state.activeReaderNoteId && notes.some((n) => n.id === sharedNoteId)) {
@@ -2053,6 +2086,24 @@
           },
           () => {}
         );
+
+        onSnapshot(
+          doc(state.db, ...basePath, "f26_settings", "portal_config"),
+          (docSnap) => {
+            if (docSnap.exists()) {
+              const data = docSnap.data();
+              if (typeof data.developerPhone === "string" && data.developerPhone.trim()) {
+                state.developerPhone = data.developerPhone.trim();
+                LocalPersistence.saveCache();
+                const phoneInput = document.getElementById("dev-phone-input");
+                if (phoneInput && document.activeElement !== phoneInput) {
+                  phoneInput.value = state.developerPhone;
+                }
+              }
+            }
+          },
+          () => {}
+        );
       } catch (err) {
         state.cloudConnected = false;
         state.lastCloudError = err?.message || "Connection failed";
@@ -2067,7 +2118,6 @@
       const url = String(rawUrl || "").trim();
       if (!url) return "";
 
-      // Google Drive file link -> /preview
       const driveMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
       if (driveMatch) {
         return `https://drive.google.com/file/d/${driveMatch[1]}/preview`;
@@ -2077,7 +2127,6 @@
         return `https://drive.google.com/file/d/${driveOpenMatch[1]}/preview`;
       }
 
-      // Dropbox -> raw=1
       if (url.includes("dropbox.com")) {
         return url.replace("dl=0", "raw=1").replace("dl=1", "raw=1");
       }
@@ -2552,7 +2601,6 @@
 
     function renderNotesSection() {
       const heading = document.getElementById("notes-section-heading");
-      const countBadge = document.getElementById("notes-count-badge");
       const grid = document.getElementById("notes-grid");
       const emptyState = document.getElementById("notes-empty-state");
 
@@ -2684,13 +2732,11 @@
     async function resolveNoteBlobOrUrl(note) {
       if (!note) return { blob: null, url: "" };
 
-      // Check local IndexedDB blob first
       const localBlob = await LocalPersistence.getBlob(note.id);
       if (localBlob && localBlob.size > 0) {
         return { blob: localBlob, url: URL.createObjectURL(localBlob) };
       }
 
-      // Check chunked Firestore cloud file
       if (note.chunkedCloud && note.chunkCount) {
         const cloudBlob = await downloadChunkedBlobFromFirestore(note);
         if (cloudBlob && cloudBlob.size > 0) {
@@ -2698,7 +2744,6 @@
         }
       }
 
-      // External link (Option 2)
       if (note.fileUrl) {
         return { blob: null, url: note.fileUrl };
       }
@@ -2999,12 +3044,29 @@
       errEl.classList.remove("hidden");
     });
 
-    window.logoutAdmin = function() {
-      state.currentUser = null;
-      LocalPersistence.saveSession(null);
-      window.closeAdminPanel({ skipHistory: true });
-      renderAll();
-      showToast("Signed out of Admin Portal.", "info");
+    window.logoutAdmin = function(opts = {}) {
+      const performLogout = () => {
+        state.currentUser = null;
+        LocalPersistence.saveSession(null);
+        window.closeAdminPanel({ skipHistory: true });
+        renderAll();
+        showToast("Signed out of Admin Portal.", "info");
+      };
+
+      if (opts && opts.skipConfirm) {
+        performLogout();
+        return;
+      }
+
+      const roleText = isSuperAdmin()
+        ? `Primary Admin (${PRIMARY_ADMIN_NAME})`
+        : `Secondary Admin (${state.currentUser?.name || "Admin"})`;
+
+      window.openConfirmModal(
+        "Sign Out",
+        `Are you sure you want to sign out as ${roleText}?`,
+        performLogout
+      );
     };
 
     window.openAdminPanel = function(tabName = "manage") {
@@ -3640,7 +3702,6 @@
       submitBtn.disabled = true;
 
       try {
-        // Case A: Multiple files dropped -> group into a new folder
         if (!editId && files.length > 1) {
           const groupFolderName = rawTitle || deriveFolderNameFromBatch(files);
           const groupFolder = {
@@ -3694,7 +3755,6 @@
           return;
         }
 
-        // Case B: Single file or external link or edit
         const existing = editId ? state.notes.find((n) => n.id === editId) : null;
         const noteId = editId || generateId("note");
         const singleFile = files[0] || null;
@@ -3879,7 +3939,8 @@
         portal: "SE StudyDeck F-26",
         folders: state.folders,
         notes: state.notes,
-        authorizedEditors: state.authorizedEditors
+        authorizedEditors: state.authorizedEditors,
+        developerPhone: state.developerPhone || DEFAULT_DEVELOPER_PHONE
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
@@ -3906,6 +3967,9 @@
         if (Array.isArray(data.authorizedEditors)) {
           for (const ed of data.authorizedEditors) await saveAuthorizedEditorToCloud(ed);
         }
+        if (typeof data.developerPhone === "string" && data.developerPhone.trim()) {
+          await savePortalConfigToCloud({ developerPhone: data.developerPhone.trim() });
+        }
         renderAll();
         showToast("Backup imported & synced!", "success");
       } catch (err) {
@@ -3916,7 +3980,11 @@
     function mountPrimaryAdminSettingsTab() {
       if (!isSuperAdmin()) return;
       const container = document.getElementById("admin-tab-settings");
-      if (container.dataset.initialized === "true") return;
+      if (container.dataset.initialized === "true") {
+        const phoneInput = document.getElementById("dev-phone-input");
+        if (phoneInput) phoneInput.value = state.developerPhone || DEFAULT_DEVELOPER_PHONE;
+        return;
+      }
       container.dataset.initialized = "true";
 
       container.innerHTML = `
@@ -3931,6 +3999,19 @@
         </div>
 
         <div class="p-4 rounded-2xl border border-custom surface-card space-y-3">
+          <h3 class="text-sm font-bold">Contact Developer — Phone / WhatsApp Number</h3>
+          <p class="text-xs text-secondary-custom">
+            Displayed inside the <strong>Contact Developer</strong> modal with direct <strong>WhatsApp</strong> and <strong>Call</strong> buttons across all devices.
+          </p>
+          <form id="dev-contact-phone-form" class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <input id="dev-phone-input" type="tel" value="${escapeHtml(state.developerPhone || DEFAULT_DEVELOPER_PHONE)}" placeholder="e.g., +92 3268301972" class="flex-1 px-3.5 py-2.5 rounded-xl border border-custom surface-alt text-xs sm:text-sm" />
+            <button type="submit" class="btn-accent px-4 py-2.5 rounded-xl text-xs font-semibold shrink-0">
+              Save Number
+            </button>
+          </form>
+        </div>
+
+        <div class="p-4 rounded-2xl border border-custom surface-card space-y-3">
           <h3 class="text-sm font-bold">Repository Backup &amp; Export</h3>
           <p class="text-xs text-secondary-custom">
             Export a backup JSON snapshot of your F-26 folders, study file metadata, and Secondary Admin settings, or import a previous backup file.
@@ -3940,14 +4021,24 @@
               Export Full Backup (.json)
             </button>
             <label class="px-4 py-2.5 rounded-xl border border-custom surface-alt hover:opacity-90 text-xs font-semibold cursor-pointer">
-              Import / Restore Backup (.json)
-              <input id="import-backup-input" type="file" accept=".json,application/json" class="hidden" />
+              Import Backup (.json)
+              <input id="import-backup-file-input" type="file" accept=".json,application/json" class="hidden" />
             </label>
           </div>
         </div>
       `;
 
-      const importInput = document.getElementById("import-backup-input");
+      const phoneForm = document.getElementById("dev-contact-phone-form");
+      if (phoneForm) {
+        phoneForm.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const val = (document.getElementById("dev-phone-input").value || "").trim() || DEFAULT_DEVELOPER_PHONE;
+          await savePortalConfigToCloud({ developerPhone: val });
+          showToast("Developer Phone / WhatsApp number saved & synced!", "success");
+        });
+      }
+
+      const importInput = document.getElementById("import-backup-file-input");
       if (importInput) {
         importInput.addEventListener("change", async (e) => {
           const file = e.target.files?.[0];
@@ -3960,27 +4051,88 @@
     }
 
     // ==========================================================================
-    // 12. CONTACT DEVELOPER MODAL & APP INITIALIZATION
+    // 12. CONTACT DEVELOPER MODAL
     // ==========================================================================
-    window.openContactDeveloperModal = function() {
+    window.saveDeveloperPhoneInline = async function() {
+      if (!isSuperAdmin()) return;
+      const input = document.getElementById("inline-dev-phone-input");
+      const val = (input?.value || "").trim() || DEFAULT_DEVELOPER_PHONE;
+      await savePortalConfigToCloud({ developerPhone: val });
+      window.openContactDeveloperModal({ skipHistory: true, forceEditPhone: false });
+      showToast("Developer Phone / WhatsApp number saved & synced!", "success");
+    };
+
+    window.openContactDeveloperModal = function(opts = {}) {
       const body = document.getElementById("contact-developer-body");
+      const rawPhone = String(state.developerPhone || DEFAULT_DEVELOPER_PHONE).trim();
+      const waDigits = formatWhatsAppDigits(rawPhone);
+      const telHref = rawPhone ? `tel:${rawPhone.replace(/[^\d+]/g, "")}` : "";
+      const editingPhone = Boolean(opts.forceEditPhone) && isSuperAdmin();
+
+      let phoneSectionHtml = "";
+      if (editingPhone) {
+        phoneSectionHtml = `
+          <div class="pt-2.5 border-t border-custom space-y-2">
+            <label for="inline-dev-phone-input" class="block text-[11px] font-semibold text-secondary-custom">
+              Phone / WhatsApp Number (Syncs to all devices)
+            </label>
+            <div class="flex items-center gap-2">
+              <input id="inline-dev-phone-input" type="tel" value="${escapeHtml(rawPhone)}" placeholder="e.g., +92 3268301972" class="flex-1 px-3 py-1.5 rounded-xl border border-custom surface-card text-xs" />
+              <button type="button" onclick="window.saveDeveloperPhoneInline()" class="btn-accent px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0">
+                Save
+              </button>
+            </div>
+          </div>
+        `;
+      } else {
+        phoneSectionHtml = `
+          <div class="pt-2.5 border-t border-custom flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="text-xs font-mono font-semibold text-secondary-custom truncate">${escapeHtml(rawPhone)}</span>
+              ${
+                isSuperAdmin()
+                  ? `<button type="button" onclick="window.openContactDeveloperModal({ skipHistory: true, forceEditPhone: true })" class="text-[11px] underline text-muted-custom hover:text-[var(--text-primary)]">Edit</button>`
+                  : ""
+              }
+            </div>
+            <div class="flex items-center gap-2">
+              ${
+                waDigits
+                  ? `<a href="https://wa.me/${escapeHtml(waDigits)}?text=${encodeURIComponent(
+                      "Assalam-o-Alaikum Muhammad Abbas, reaching out regarding SE StudyDeck (F-26)."
+                    )}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">
+                      WhatsApp
+                    </a>`
+                  : ""
+              }
+              <a href="${escapeHtml(telHref)}" class="px-3 py-1.5 rounded-xl border border-custom surface-card hover:opacity-90 text-xs font-semibold">
+                Call
+              </a>
+            </div>
+          </div>
+        `;
+      }
+
       body.innerHTML = `
-        <div class="p-4 rounded-2xl border border-custom surface-alt space-y-2">
-          <p class="text-sm font-bold">${escapeHtml(PRIMARY_ADMIN_NAME)}</p>
-          <p class="text-xs text-secondary-custom">BS Software Engineering (Batch F-26) &bull; Air University, Main Campus, Islamabad</p>
+        <div class="p-4 rounded-2xl border border-custom surface-alt space-y-2.5">
+          <div>
+            <p class="text-sm font-bold">${escapeHtml(PRIMARY_ADMIN_NAME)}</p>
+            <p class="text-xs text-secondary-custom mt-0.5">BS Software Engineering (Batch F-26) &bull; Air University, Main Campus, Islamabad</p>
+          </div>
           <div class="pt-2 flex items-center justify-between gap-2 flex-wrap">
             <span class="text-xs font-mono text-secondary-custom">abbas140708@gmail.com</span>
             <a href="mailto:abbas140708@gmail.com?subject=SE%20StudyDeck%20F-26%20Inquiry" class="btn-accent px-3 py-1.5 rounded-xl text-xs font-semibold">
               Send Email
             </a>
           </div>
+          ${phoneSectionHtml}
         </div>
       `;
       const modal = document.getElementById("contact-developer-modal");
       const wasHidden = modal.classList.contains("hidden");
       modal.classList.remove("hidden");
       modal.classList.add("flex");
-      if (wasHidden) {
+      if (wasHidden && !opts.skipHistory) {
         pushBrowserHistoryEntry({ activeModal: "contact" });
       }
     };
