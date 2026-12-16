@@ -502,10 +502,10 @@
 
           <!-- Sync Status Pill -->
           <div class="pt-3 border-t border-custom flex items-center justify-between text-[11px] text-muted-custom shrink-0">
-            <span class="flex items-center gap-1.5">
-              <span id="sync-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+            <button type="button" id="sync-status-btn" onclick="window.showSyncDiagnostic()" class="flex items-center gap-1.5 text-left hover:opacity-80">
+              <span id="sync-dot" class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
               <span id="sync-label">Connecting portal...</span>
-            </span>
+            </button>
             <span>Multi-Format Notes</span>
           </div>
         </div>
@@ -1131,7 +1131,7 @@
        ======================================================================== -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
     import { initializeFirestore, getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     // Dynamically keep the sticky left sidebar aligned cleanly below the top navigation bar
@@ -1235,6 +1235,8 @@
       user: null,
       appId: typeof __app_id !== "undefined" ? __app_id : "au-se-f26-lecture-hub",
       cloudReady: false,
+      cloudListenersStarted: false,
+      lastCloudError: "",
       localInitialized: false
     };
 
@@ -1448,7 +1450,7 @@
       setTimeout(() => {
         toast.style.opacity = "0";
         setTimeout(() => toast.remove(), 220);
-      }, 3000);
+      }, 3600);
     }
 
     function escapeHtml(str) {
@@ -1529,7 +1531,6 @@
       const mime = String(fileOrAttachment?.mimeType || fileOrAttachment?.type || "").toLowerCase();
       const ext = getFileExtensionUpper(name);
 
-      // 1. PDF
       if (mime === "application/pdf" || ext === "PDF") {
         return {
           kind: "pdf",
@@ -1543,7 +1544,6 @@
         };
       }
 
-      // 2. Word (.doc, .docx)
       if (
         mime === "application/msword" ||
         mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
@@ -1565,7 +1565,6 @@
         };
       }
 
-      // 3. Excel (.xls, .xlsx, .csv)
       if (
         mime === "application/vnd.ms-excel" ||
         mime === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
@@ -1593,7 +1592,6 @@
         };
       }
 
-      // 4. Pictures / Photos
       const imageExts = new Set(["PNG", "JPG", "JPEG", "GIF", "WEBP", "SVG", "BMP"]);
       if (mime.startsWith("image/") || imageExts.has(ext)) {
         const imgExt = ext && imageExts.has(ext) ? ext : "PNG";
@@ -1609,7 +1607,6 @@
         };
       }
 
-      // 5. Videos
       const videoExts = new Set(["MP4", "WEBM", "OGG", "MOV", "MKV", "AVI"]);
       if (mime.startsWith("video/") || videoExts.has(ext)) {
         const vidExt = ext && videoExts.has(ext) ? ext : "MP4";
@@ -1769,8 +1766,145 @@
     }
 
     // ==========================================================================
-    // 6. PERSISTENT STORAGE & FREE CLOUD FIRESTORE SYNC (NON-BLOCKING)
+    // 6. PERSISTENT STORAGE & FREE CLOUD FIRESTORE SYNC (DIRECT + DIAGNOSTICS)
     // ==========================================================================
+    window.showSyncDiagnostic = function() {
+      if (state.cloudReady) {
+        showToast("Connected to Live Cloud Sync (se-studydeck-au)!", "success");
+        return;
+      }
+      if (state.lastCloudError.includes("permission-denied")) {
+        showToast("Firebase Firestore Rules are locked. Set Firestore Rules to 'allow read, write: if true;' and click Publish.", "error");
+        return;
+      }
+      if (state.lastCloudError.includes("unauthorized-domain")) {
+        showToast(`Add "${window.location.hostname}" to Firebase Auth → Settings → Authorized domains.`, "error");
+        return;
+      }
+      showToast("Saved locally in browser. Check Firestore Rules & Authorized Domains in Firebase Console to enable live sync.", "info");
+    };
+
+    function attachFirestoreCloudListeners() {
+      if (!state.db || state.cloudListenersStarted) return;
+      state.cloudListenersStarted = true;
+
+      const syncDot = document.getElementById("sync-dot");
+      const syncLabel = document.getElementById("sync-label");
+
+      const foldersCol = collection(state.db, "artifacts", state.appId, "public", "data", "f26_folders");
+      const notesCol = collection(state.db, "artifacts", state.appId, "public", "data", "f26_lecture_notes");
+      const editorsCol = collection(state.db, "artifacts", state.appId, "public", "data", "f26_authorized_editors");
+
+      let foldersLoaded = false;
+      let notesLoaded = false;
+      let editorsLoaded = false;
+      let seedAttempted = false;
+
+      const markCloudLive = () => {
+        state.cloudReady = true;
+        state.lastCloudError = "";
+        syncDot.className = "w-2 h-2 rounded-full bg-emerald-500 shrink-0";
+        syncLabel.textContent = "Live Synced Portal";
+      };
+
+      const handleFirestoreError = (err) => {
+        const code = String(err?.code || err?.message || "firestore-error");
+        state.lastCloudError = code;
+        if (!state.cloudReady) {
+          syncDot.className = "w-2 h-2 rounded-full bg-amber-500 shrink-0";
+          syncLabel.textContent = code.includes("permission-denied")
+            ? "Check Firestore Rules"
+            : "Offline Mode (Saved)";
+        }
+      };
+
+      const maybeSeedInitialData = async () => {
+        if (!foldersLoaded || !notesLoaded || !editorsLoaded || seedAttempted) return;
+        seedAttempted = true;
+        markCloudLive();
+
+        if (state.folders.length === 0) {
+          for (const f of SEED_FOLDERS) {
+            setDoc(doc(state.db, "artifacts", state.appId, "public", "data", "f26_folders", f.id), f).catch(() => {});
+          }
+        }
+        checkUrlDeepLink();
+      };
+
+      onSnapshot(
+        foldersCol,
+        (snap) => {
+          markCloudLive();
+          const cloudFolders = snap.docs
+            .map(d => ({ id: d.id, ...d.data() }))
+            .filter(f => VALID_COURSE_CODES.has(f.courseCode));
+          if (cloudFolders.length > 0 || foldersLoaded) {
+            state.folders = cloudFolders;
+            persistCurrentStateToBrowser();
+          }
+          foldersLoaded = true;
+          renderAll();
+          maybeSeedInitialData();
+        },
+        handleFirestoreError
+      );
+
+      onSnapshot(
+        notesCol,
+        (snap) => {
+          markCloudLive();
+          const cloudNotes = snap.docs
+            .map(d => ({ id: d.id, ...d.data() }))
+            .filter(n => VALID_COURSE_CODES.has(n.courseCode))
+            .map(n => ({ ...n, category: "Lecture Notes" }));
+          if (cloudNotes.length > 0 || notesLoaded) {
+            const localAttachmentMap = new Map(state.notes.map(n => [n.id, n]));
+            state.notes = cloudNotes.map(cn => {
+              const prev = localAttachmentMap.get(cn.id);
+              if (prev && prev.attachment && (!cn.attachment || (!cn.attachment.dataUrl && !cn.attachment.downloadUrl))) {
+                return {
+                  ...cn,
+                  hasBlob: prev.hasBlob || cn.hasBlob,
+                  attachment: {
+                    ...cn.attachment,
+                    dataUrl: prev.attachment.dataUrl || null,
+                    downloadUrl: prev.attachment.downloadUrl || cn.attachment?.downloadUrl || null,
+                    previewUrl: prev.attachment.previewUrl || cn.attachment?.previewUrl || null,
+                    isExternalLink: prev.attachment.isExternalLink || cn.attachment?.isExternalLink || false
+                  }
+                };
+              }
+              return cn;
+            });
+            persistCurrentStateToBrowser();
+          }
+          notesLoaded = true;
+          renderAll();
+          maybeSeedInitialData();
+        },
+        handleFirestoreError
+      );
+
+      onSnapshot(
+        editorsCol,
+        (snap) => {
+          markCloudLive();
+          const cloudEditors = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+          if (cloudEditors.length > 0 || editorsLoaded) {
+            privateSecondaryAdminsRegistry = cloudEditors;
+            persistCurrentStateToBrowser();
+          }
+          state.authorizedEditors = isSuperAdmin() ? [...privateSecondaryAdminsRegistry] : [];
+          editorsLoaded = true;
+          if (isSuperAdmin() && !document.getElementById("admin-panel-modal").classList.contains("hidden")) {
+            renderAuthorizedEditorsList();
+          }
+          maybeSeedInitialData();
+        },
+        handleFirestoreError
+      );
+    }
+
     async function initCloudStorage() {
       const syncDot = document.getElementById("sync-dot");
       const syncLabel = document.getElementById("sync-label");
@@ -1813,128 +1947,37 @@
           state.db = getFirestore(app);
         }
 
-        const offlineFallbackTimer = setTimeout(() => {
+        setTimeout(() => {
           if (!state.cloudReady) {
-            syncDot.className = "w-2 h-2 rounded-full bg-emerald-500";
-            syncLabel.textContent = "Offline Mode (Saved)";
+            syncDot.className = "w-2 h-2 rounded-full bg-amber-500 shrink-0";
+            if (state.lastCloudError.includes("permission-denied")) {
+              syncLabel.textContent = "Check Firestore Rules";
+            } else if (state.lastCloudError.includes("unauthorized-domain")) {
+              syncLabel.textContent = "Authorize Domain";
+            } else {
+              syncLabel.textContent = "Offline Mode (Saved)";
+            }
           }
-        }, 6000);
+        }, 10000);
 
-        if (typeof __initial_auth_token !== "undefined" && __initial_auth_token) {
-          await signInWithCustomToken(state.auth, __initial_auth_token);
-        } else {
-          await signInAnonymously(state.auth);
+        // Attempt Anonymous Auth (needed if Firestore rules check request.auth != null)
+        try {
+          if (typeof __initial_auth_token !== "undefined" && __initial_auth_token) {
+            const cred = await signInWithCustomToken(state.auth, __initial_auth_token);
+            state.user = cred.user;
+          } else {
+            const cred = await signInAnonymously(state.auth);
+            state.user = cred.user;
+          }
+        } catch (authErr) {
+          state.lastCloudError = String(authErr?.code || authErr?.message || "auth-error");
         }
 
-        onAuthStateChanged(state.auth, (user) => {
-          state.user = user;
-          if (!user) return;
-
-          const foldersCol = collection(state.db, "artifacts", state.appId, "public", "data", "f26_folders");
-          const notesCol = collection(state.db, "artifacts", state.appId, "public", "data", "f26_lecture_notes");
-          const editorsCol = collection(state.db, "artifacts", state.appId, "public", "data", "f26_authorized_editors");
-
-          let foldersLoaded = false;
-          let notesLoaded = false;
-          let editorsLoaded = false;
-          let seedAttempted = false;
-
-          const maybeSeedInitialData = async () => {
-            if (!foldersLoaded || !notesLoaded || !editorsLoaded || seedAttempted) return;
-            seedAttempted = true;
-            clearTimeout(offlineFallbackTimer);
-            state.cloudReady = true;
-            syncDot.className = "w-2 h-2 rounded-full bg-emerald-500";
-            syncLabel.textContent = "Live Synced Portal";
-
-            if (state.folders.length === 0) {
-              for (const f of SEED_FOLDERS) {
-                setDoc(doc(state.db, "artifacts", state.appId, "public", "data", "f26_folders", f.id), f).catch(() => {});
-              }
-            }
-            checkUrlDeepLink();
-          };
-
-          onSnapshot(
-            foldersCol,
-            (snap) => {
-              const cloudFolders = snap.docs
-                .map(d => ({ id: d.id, ...d.data() }))
-                .filter(f => VALID_COURSE_CODES.has(f.courseCode));
-              if (cloudFolders.length > 0 || foldersLoaded) {
-                state.folders = cloudFolders;
-                persistCurrentStateToBrowser();
-              }
-              foldersLoaded = true;
-              renderAll();
-              maybeSeedInitialData();
-            },
-            () => {
-              clearTimeout(offlineFallbackTimer);
-              syncDot.className = "w-2 h-2 rounded-full bg-emerald-500";
-              syncLabel.textContent = "Offline Mode (Saved)";
-            }
-          );
-
-          onSnapshot(
-            notesCol,
-            (snap) => {
-              const cloudNotes = snap.docs
-                .map(d => ({ id: d.id, ...d.data() }))
-                .filter(n => VALID_COURSE_CODES.has(n.courseCode))
-                .map(n => ({ ...n, category: "Lecture Notes" }));
-              if (cloudNotes.length > 0 || notesLoaded) {
-                const localAttachmentMap = new Map(state.notes.map(n => [n.id, n]));
-                state.notes = cloudNotes.map(cn => {
-                  const prev = localAttachmentMap.get(cn.id);
-                  if (prev && prev.attachment && (!cn.attachment || (!cn.attachment.dataUrl && !cn.attachment.downloadUrl))) {
-                    return {
-                      ...cn,
-                      hasBlob: prev.hasBlob || cn.hasBlob,
-                      attachment: {
-                        ...cn.attachment,
-                        dataUrl: prev.attachment.dataUrl || null,
-                        downloadUrl: prev.attachment.downloadUrl || cn.attachment?.downloadUrl || null,
-                        previewUrl: prev.attachment.previewUrl || cn.attachment?.previewUrl || null,
-                        isExternalLink: prev.attachment.isExternalLink || cn.attachment?.isExternalLink || false
-                      }
-                    };
-                  }
-                  return cn;
-                });
-                persistCurrentStateToBrowser();
-              }
-              notesLoaded = true;
-              renderAll();
-              maybeSeedInitialData();
-            },
-            () => {
-              clearTimeout(offlineFallbackTimer);
-              syncDot.className = "w-2 h-2 rounded-full bg-emerald-500";
-              syncLabel.textContent = "Offline Mode (Saved)";
-            }
-          );
-
-          onSnapshot(
-            editorsCol,
-            (snap) => {
-              const cloudEditors = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-              if (cloudEditors.length > 0 || editorsLoaded) {
-                privateSecondaryAdminsRegistry = cloudEditors;
-                persistCurrentStateToBrowser();
-              }
-              state.authorizedEditors = isSuperAdmin() ? [...privateSecondaryAdminsRegistry] : [];
-              editorsLoaded = true;
-              if (isSuperAdmin() && !document.getElementById("admin-panel-modal").classList.contains("hidden")) {
-                renderAuthorizedEditorsList();
-              }
-              maybeSeedInitialData();
-            },
-            () => {}
-          );
-        });
-      } catch (_) {
-        syncDot.className = "w-2 h-2 rounded-full bg-emerald-500";
+        // Always attach Firestore listeners (works immediately when rules allow read/write)
+        attachFirestoreCloudListeners();
+      } catch (initErr) {
+        state.lastCloudError = String(initErr?.code || initErr?.message || "init-error");
+        syncDot.className = "w-2 h-2 rounded-full bg-emerald-500 shrink-0";
         syncLabel.textContent = "Saved in Browser";
       }
     }
@@ -1948,7 +1991,7 @@
       await persistCurrentStateToBrowser();
       renderAll();
 
-      if (state.db && state.user && state.cloudReady) {
+      if (state.db) {
         setDoc(doc(state.db, "artifacts", state.appId, "public", "data", "f26_folders", folderObj.id), folderObj).catch(() => {});
       }
     }
@@ -1972,7 +2015,7 @@
       await persistCurrentStateToBrowser();
       renderAll();
 
-      if (state.db && state.user && state.cloudReady) {
+      if (state.db) {
         for (const fid of toDelete) {
           deleteDoc(doc(state.db, "artifacts", state.appId, "public", "data", "f26_folders", fid)).catch(() => {});
         }
@@ -2007,7 +2050,7 @@
       await persistCurrentStateToBrowser();
       renderAll();
 
-      if (state.db && state.user && state.cloudReady) {
+      if (state.db) {
         const cloudNote = {
           ...cleanNote,
           attachment: cleanNote.attachment ? { ...cleanNote.attachment } : null
@@ -2027,7 +2070,7 @@
       await persistCurrentStateToBrowser();
       renderAll();
 
-      if (state.db && state.user && state.cloudReady) {
+      if (state.db) {
         deleteDoc(doc(state.db, "artifacts", state.appId, "public", "data", "f26_lecture_notes", noteId)).catch(() => {});
       }
     }
@@ -2042,7 +2085,7 @@
       await persistCurrentStateToBrowser();
       renderAuthorizedEditorsList();
 
-      if (state.db && state.user && state.cloudReady) {
+      if (state.db) {
         setDoc(doc(state.db, "artifacts", state.appId, "public", "data", "f26_authorized_editors", editorObj.id), editorObj).catch(() => {});
       }
     }
@@ -2054,7 +2097,7 @@
       await persistCurrentStateToBrowser();
       renderAuthorizedEditorsList();
 
-      if (state.db && state.user && state.cloudReady) {
+      if (state.db) {
         deleteDoc(doc(state.db, "artifacts", state.appId, "public", "data", "f26_authorized_editors", editorId)).catch(() => {});
       }
     }
