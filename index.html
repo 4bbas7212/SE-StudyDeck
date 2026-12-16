@@ -695,6 +695,10 @@
             Edit
           </button>
 
+          <button id="reader-admin-delete-btn" type="button" onclick="window.deleteActiveNoteFromReader()" class="hidden px-3 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold">
+            Delete
+          </button>
+
           <button type="button" onclick="window.closeReaderModal()" class="hidden sm:inline-flex p-2 rounded-xl border border-custom surface-card text-xs font-bold hover:opacity-80" aria-label="Close Reader">
             ✕
           </button>
@@ -1085,53 +1089,15 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, collection, doc, getDoc, getDocFromServer, getDocs, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import { getFirestore, initializeFirestore, setLogLevel, collection, doc, getDoc, getDocFromServer, getDocs, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     if (typeof pdfjsLib !== "undefined") {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      pdfjsLib.GlobalWorkerOptions.workerSrc =
+        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
     }
 
-    // Dynamically keep the sticky left sidebar aligned cleanly below the top navigation bar
-    (function syncHeaderHeightVar() {
-      const header = document.getElementById("top-header");
-      if (!header) return;
-      const updateHeight = () => {
-        document.documentElement.style.setProperty("--header-height", `${header.offsetHeight}px`);
-      };
-      updateHeight();
-      window.addEventListener("resize", updateHeight);
-      if (typeof ResizeObserver !== "undefined") {
-        new ResizeObserver(updateHeight).observe(header);
-      }
-    })();
-
-    // Render images.png onto a rounded-square favicon canvas
-    (function enhanceFavicon() {
-      try {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement("canvas");
-          canvas.width = 64;
-          canvas.height = 64;
-          const ctx = canvas.getContext("2d");
-          if (typeof ctx.roundRect === "function") {
-            ctx.beginPath();
-            ctx.roundRect(0, 0, 64, 64, 14);
-            ctx.clip();
-          }
-          ctx.drawImage(img, 0, 0, 64, 64);
-          const dataUrl = canvas.toDataURL("image/png");
-          const iconEl = document.getElementById("appFavicon");
-          const appleEl = document.getElementById("appAppleIcon");
-          if (iconEl) iconEl.href = dataUrl;
-          if (appleEl) appleEl.href = dataUrl;
-        };
-        img.src = "images.png";
-      } catch (_) {}
-    })();
-
     // ==========================================================================
-    // 1. CURRICULUM DATA, CREDENTIALS & CLOUD CONFIGURATION
+    // 1. AIR UNIVERSITY BSSE (BATCH F-26) CURRICULUM & ADMIN CONSTANTS
     // ==========================================================================
     const COURSES = [
       {
@@ -1151,14 +1117,14 @@
       {
         code: "CS181",
         title: "F-26-Applications of Information and Communication Technologies-3092",
-        shortTitle: "ICT Applications",
+        shortTitle: "Applications of ICT",
         type: "Theory",
         credits: 2
       },
       {
         code: "CS181L",
         title: "F-26-Applications of Information and Communication Technologies Lab-3093",
-        shortTitle: "ICT Applications Lab",
+        shortTitle: "Applications of ICT Lab",
         type: "Lab",
         credits: 1
       },
@@ -1186,7 +1152,7 @@
       {
         code: "HU124",
         title: "F-26-Islamic Studies and Ethics-3097",
-        shortTitle: "Islamic Studies & Ethics",
+        shortTitle: "Islamic Studies and Ethics",
         type: "Theory",
         credits: 2
       },
@@ -1201,134 +1167,73 @@
 
     const PRIMARY_ADMIN_NAME = "Muhammad Abbas";
     const DEFAULT_DEVELOPER_PHONE = "+92 3268301972";
-    const PRIMARY_EMAIL_DIGESTS = [
-      "YWJiYXMxNDA3MDhAZ21haWwuY29t"
-    ];
-    const PRIMARY_PASS_DIGESTS = [
-      "YWJiYXM1MTIxNA=="
-    ];
-
+    const PRIMARY_EMAIL_DIGESTS = ["YWJiYXMxNDA3MDhAZ21haWwuY29t"];
+    const PRIMARY_PASS_DIGESTS = ["YWJiYXM1MTIxNA=="];
     const MAX_CLOUD_CHUNKED_BYTES = 65 * 1024 * 1024;
-    const CHUNK_RAW_BYTES = 360 * 1024; // ~480 KB base64 per Firestore document
+    const CHUNK_RAW_BYTES = 520 * 1024;
 
-    const DEFAULT_FIREBASE_CONFIG = {
-      apiKey: "AIzaSyD4oqd3FMkvDDAzAxUggsIvKo3ize2jVDk",
-      authDomain: "se-studydeck-au.firebaseapp.com",
-      projectId: "se-studydeck-au",
-      storageBucket: "se-studydeck-au.firebasestorage.app",
-      messagingSenderId: "928471029384",
-      appId: "1:928471029384:web:sestudydeckau26"
-    };
+    const firebaseConfig = (() => {
+      try {
+        if (typeof __firebase_config !== "undefined" && __firebase_config) {
+          return typeof __firebase_config === "string"
+            ? JSON.parse(__firebase_config)
+            : __firebase_config;
+        }
+      } catch (_) {}
+      return {
+        apiKey: "",
+        authDomain: "",
+        projectId: "",
+        storageBucket: "",
+        messagingSenderId: "",
+        appId: ""
+      };
+    })();
 
-    const firebaseConfig = (typeof __firebase_config !== "undefined" && __firebase_config)
-      ? JSON.parse(__firebase_config)
-      : DEFAULT_FIREBASE_CONFIG;
+    function getAppNamespaceId() {
+      return typeof __app_id !== "undefined" && __app_id
+        ? String(__app_id)
+        : "se-studydeck-f26-au";
+    }
 
-    const RESOLVED_APP_ID = (typeof __app_id !== "undefined" && __app_id)
-      ? __app_id
-      : "se-studydeck-f26";
+    function getPublicDataBasePath() {
+      return ["artifacts", getAppNamespaceId(), "public", "data"];
+    }
 
-    let privateSecondaryAdminsRegistry = [];
-    const activeBlobDownloadPromises = new Map();
-
+    // ==========================================================================
+    // 2. APPLICATION STATE & LOCAL / INDEXEDDB PERSISTENCE
+    // ==========================================================================
     const state = {
+      theme: "focus-blue",
       selectedSubject: "ALL",
-      courseTypeFilter: "ALL",
       currentFolderId: null,
+      courseTypeFilter: "ALL",
       searchQuery: "",
       sortBy: "pinned-newest",
-      theme: "focus-blue",
-      currentUser: null,
       folders: [],
       notes: [],
       authorizedEditors: [],
+      developerPhone: DEFAULT_DEVELOPER_PHONE,
+      currentUser: null,
       activeReaderNoteId: null,
       pendingUploadFiles: [],
       titleManuallyEdited: false,
+      navHistory: [],
       db: null,
       auth: null,
-      appId: RESOLVED_APP_ID,
       cloudConnected: false,
-      lastCloudError: null,
-      navHistory: [],
-      developerPhone: DEFAULT_DEVELOPER_PHONE
+      lastCloudError: null
     };
 
-    // ==========================================================================
-    // 2. INDEXEDDB BLOB STORAGE & LOCAL CACHE PERSISTENCE
-    // ==========================================================================
+    let privateSecondaryAdminsRegistry = [];
+
     const LocalPersistence = {
+      THEME_KEY: "se_studydeck_f26_theme",
       CACHE_KEY: "se_studydeck_f26_cache_v3",
-      SESSION_KEY: "se_studydeck_f26_session_v3",
-      THEME_KEY: "se_studydeck_f26_theme_v1",
+      SESSION_KEY: "se_studydeck_f26_admin_session",
       DB_NAME: "SE_StudyDeck_F26_DB",
-      STORE_NAME: "study_blobs",
+      STORE_NAME: "file_blobs",
       _dbPromise: null,
-
-      openDB() {
-        if (this._dbPromise) return this._dbPromise;
-        this._dbPromise = new Promise((resolve) => {
-          if (!window.indexedDB) {
-            resolve(null);
-            return;
-          }
-          try {
-            const req = indexedDB.open(this.DB_NAME, 1);
-            req.onupgradeneeded = (e) => {
-              const db = e.target.result;
-              if (!db.objectStoreNames.contains(this.STORE_NAME)) {
-                db.createObjectStore(this.STORE_NAME);
-              }
-            };
-            req.onsuccess = (e) => resolve(e.target.result);
-            req.onerror = () => resolve(null);
-          } catch (_) {
-            resolve(null);
-          }
-        });
-        return this._dbPromise;
-      },
-
-      async saveBlob(id, blob) {
-        try {
-          const db = await this.openDB();
-          if (!db) return;
-          await new Promise((resolve) => {
-            const tx = db.transaction(this.STORE_NAME, "readwrite");
-            tx.objectStore(this.STORE_NAME).put(blob, id);
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => resolve();
-          });
-        } catch (_) {}
-      },
-
-      async getBlob(id) {
-        try {
-          const db = await this.openDB();
-          if (!db) return null;
-          return await new Promise((resolve) => {
-            const tx = db.transaction(this.STORE_NAME, "readonly");
-            const req = tx.objectStore(this.STORE_NAME).get(id);
-            req.onsuccess = () => resolve(req.result || null);
-            req.onerror = () => resolve(null);
-          });
-        } catch (_) {
-          return null;
-        }
-      },
-
-      async deleteBlob(id) {
-        try {
-          const db = await this.openDB();
-          if (!db) return;
-          await new Promise((resolve) => {
-            const tx = db.transaction(this.STORE_NAME, "readwrite");
-            tx.objectStore(this.STORE_NAME).delete(id);
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => resolve();
-          });
-        } catch (_) {}
-      },
 
       saveCache() {
         try {
@@ -1355,8 +1260,6 @@
           }
           if (typeof parsed.developerPhone === "string" && parsed.developerPhone.trim()) {
             state.developerPhone = parsed.developerPhone.trim();
-          } else {
-            state.developerPhone = DEFAULT_DEVELOPER_PHONE;
           }
         } catch (_) {}
       },
@@ -1374,17 +1277,101 @@
       loadSession() {
         try {
           const raw = sessionStorage.getItem(this.SESSION_KEY);
-          if (!raw) return null;
-          return JSON.parse(raw);
+          return raw ? JSON.parse(raw) : null;
         } catch (_) {
           return null;
         }
+      },
+
+      openDb() {
+        if (this._dbPromise) return this._dbPromise;
+        this._dbPromise = new Promise((resolve, reject) => {
+          if (typeof indexedDB === "undefined") {
+            resolve(null);
+            return;
+          }
+          const req = indexedDB.open(this.DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(this.STORE_NAME)) {
+              db.createObjectStore(this.STORE_NAME);
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        }).catch(() => null);
+        return this._dbPromise;
+      },
+
+      async saveBlob(id, blob) {
+        try {
+          const db = await this.openDb();
+          if (!db) return;
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction(this.STORE_NAME, "readwrite");
+            tx.objectStore(this.STORE_NAME).put(blob, id);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+        } catch (_) {}
+      },
+
+      async getBlob(id) {
+        try {
+          const db = await this.openDb();
+          if (!db) return null;
+          return await new Promise((resolve, reject) => {
+            const tx = db.transaction(this.STORE_NAME, "readonly");
+            const req = tx.objectStore(this.STORE_NAME).get(id);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => reject(req.error);
+          });
+        } catch (_) {
+          return null;
+        }
+      },
+
+      async deleteBlob(id) {
+        try {
+          const db = await this.openDb();
+          if (!db) return;
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction(this.STORE_NAME, "readwrite");
+            tx.objectStore(this.STORE_NAME).delete(id);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+        } catch (_) {}
       }
     };
 
     // ==========================================================================
-    // 3. HELPER & UTILITY FUNCTIONS
+    // 3. ROLE PERMISSIONS, UTILITIES, TOASTS & PROGRESS INDICATORS
     // ==========================================================================
+    function isSuperAdmin() {
+      return Boolean(state.currentUser && state.currentUser.role === "super_admin");
+    }
+
+    function hasAnyPanelAccess() {
+      return Boolean(
+        state.currentUser &&
+          (state.currentUser.role === "super_admin" ||
+            state.currentUser.role === "secondary_admin")
+      );
+    }
+
+    function canCurrentUserManageFolders() {
+      return isSuperAdmin() || Boolean(state.currentUser && state.currentUser.canManageFolders);
+    }
+
+    function canCurrentUserUploadNotes() {
+      return isSuperAdmin() || Boolean(state.currentUser && state.currentUser.canUploadNotes);
+    }
+
+    function canCurrentUserDeleteNotes() {
+      return isSuperAdmin() || Boolean(state.currentUser && state.currentUser.canDeleteNotes);
+    }
+
     function escapeHtml(str) {
       return String(str ?? "")
         .replace(/&/g, "&amp;")
@@ -1394,20 +1381,17 @@
         .replace(/'/g, "&#39;");
     }
 
-    function formatWhatsAppDigits(phoneStr) {
-      const digits = String(phoneStr || "").replace(/\D/g, "");
-      if (!digits) return "";
-      if (digits.startsWith("00")) return digits.slice(2);
-      if (digits.startsWith("0") && digits.length === 11) return `92${digits.slice(1)}`;
-      return digits;
+    function generateId(prefix = "id") {
+      const rand = Math.random().toString(36).slice(2, 8);
+      return `${prefix}_${Date.now()}_${rand}`;
     }
 
-    function generateId(prefix = "item") {
-      return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    }
-
-    function getCourseByCode(code) {
-      return COURSES.find((c) => c.code === code) || COURSES[0];
+    function formatBytes(bytes) {
+      const n = Number(bytes || 0);
+      if (!n || n <= 0) return "";
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+      return `${(n / (1024 * 1024)).toFixed(2)} MB`;
     }
 
     function formatDateShort(ts) {
@@ -1423,80 +1407,38 @@
       }
     }
 
-    function formatBytes(bytes) {
-      const n = Number(bytes || 0);
-      if (!n || n <= 0) return "";
-      if (n < 1024) return `${n} B`;
-      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-      return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    function formatWhatsAppDigits(rawPhone) {
+      const digits = String(rawPhone || "").replace(/\D/g, "");
+      if (!digits) return "";
+      if (digits.startsWith("00")) return digits.slice(2);
+      if (digits.startsWith("0") && digits.length === 11) return `92${digits.slice(1)}`;
+      return digits;
     }
 
-    function inferFileCategory(noteOrFile) {
-      const name = String(noteOrFile?.fileName || noteOrFile?.name || noteOrFile?.fileUrl || "").toLowerCase();
-      const mime = String(noteOrFile?.fileMime || noteOrFile?.type || "").toLowerCase();
-      const kind = String(noteOrFile?.fileKind || "").toUpperCase();
-
-      if (kind === "PDF" || mime.includes("pdf") || name.endsWith(".pdf")) {
-        return { key: "PDF", label: "PDF", colorClass: "bg-red-600 text-white", fullLabel: "PDF Document" };
-      }
-      if (kind === "DOCX" || kind === "DOC" || mime.includes("word") || mime.includes("officedocument.wordprocessingml") || /\.(doc|docx)$/.test(name)) {
-        return { key: "DOCX", label: "WORD", colorClass: "bg-blue-600 text-white", fullLabel: "Word Document" };
-      }
-      if (kind === "XLSX" || kind === "XLS" || mime.includes("excel") || mime.includes("spreadsheetml") || mime.includes("csv") || /\.(xls|xlsx|csv)$/.test(name)) {
-        return { key: "XLSX", label: "EXCEL", colorClass: "bg-emerald-600 text-white", fullLabel: "Excel Spreadsheet" };
-      }
-      if (kind === "PNG" || kind === "JPG" || kind === "IMG" || mime.startsWith("image/") || /\.(png|jpg|jpeg|gif|webp|svg|bmp)$/.test(name)) {
-        return { key: "IMG", label: "PHOTO", colorClass: "bg-purple-600 text-white", fullLabel: "Image / Photo" };
-      }
-      if (kind === "MP4" || kind === "VID" || mime.startsWith("video/") || /\.(mp4|webm|ogg|mov|mkv|avi)$/.test(name)) {
-        return { key: "VID", label: "VIDEO", colorClass: "bg-amber-600 text-white", fullLabel: "Video Lecture" };
-      }
-      return { key: "FILE", label: "FILE", colorClass: "bg-slate-600 text-white", fullLabel: "Study File" };
+    function withTimeout(promise, ms = 12000) {
+      return Promise.race([
+        promise,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("Cloud request timed out")), ms)
+        )
+      ]);
     }
 
-    function deriveTitleFromFileName(fileName) {
-      return String(fileName || "Untitled Study File")
-        .replace(/\.[^/.]+$/, "")
-        .replace(/[_-]+/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
+    function getCourseByCode(code) {
+      return (
+        COURSES.find((c) => c.code === code) || {
+          code: code || "SE",
+          title: code || "Software Engineering",
+          shortTitle: code || "Course",
+          type: "Theory",
+          credits: 3
+        }
+      );
     }
 
-    function deriveFolderNameFromBatch(files) {
-      if (!files || files.length === 0) return "Uploaded Study Folder";
-      const firstBase = deriveTitleFromFileName(files[0].name);
-      if (firstBase.length >= 4) {
-        return `${firstBase} (${files.length} Files)`;
-      }
-      return `Study Bundle (${files.length} Files)`;
-    }
-
-    function isSuperAdmin() {
-      return state.currentUser && state.currentUser.role === "super_admin";
-    }
-
-    function hasAnyPanelAccess() {
-      return Boolean(state.currentUser && (state.currentUser.role === "super_admin" || state.currentUser.role === "secondary_admin"));
-    }
-
-    function canCurrentUserManageFolders() {
-      if (!state.currentUser) return false;
-      return isSuperAdmin() || Boolean(state.currentUser.canManageFolders);
-    }
-
-    function canCurrentUserUploadNotes() {
-      if (!state.currentUser) return false;
-      return isSuperAdmin() || Boolean(state.currentUser.canUploadNotes);
-    }
-
-    function canCurrentUserDeleteNotes() {
-      if (!state.currentUser) return false;
-      return isSuperAdmin() || Boolean(state.currentUser.canDeleteNotes);
-    }
-
-    function getFolderById(id) {
-      if (!id) return null;
-      return state.folders.find((f) => f.id === id) || null;
+    function getFolderById(folderId) {
+      if (!folderId) return null;
+      return state.folders.find((f) => f.id === folderId) || null;
     }
 
     function getFolderBreadcrumbChain(folderId) {
@@ -1518,199 +1460,84 @@
       return chain.map((f) => f.name).join(" / ");
     }
 
+    function inferFileCategory(item) {
+      const name = String(item?.fileName || item?.name || "").toLowerCase();
+      const mime = String(item?.fileMime || item?.type || "").toLowerCase();
+      const kind = String(item?.fileKind || "").toUpperCase();
+
+      if (kind === "PDF" || name.endsWith(".pdf") || mime.includes("pdf")) {
+        return { key: "PDF", label: "PDF", fullLabel: "PDF Document", colorClass: "bg-red-600 text-white" };
+      }
+      if (kind === "DOCX" || /\.(docx?|rtf)$/.test(name) || mime.includes("word")) {
+        return { key: "DOCX", label: "WORD", fullLabel: "Word Document", colorClass: "bg-blue-600 text-white" };
+      }
+      if (kind === "XLSX" || /\.(xlsx?|csv)$/.test(name) || mime.includes("excel") || mime.includes("spreadsheet")) {
+        return { key: "XLSX", label: "EXCEL", fullLabel: "Spreadsheet", colorClass: "bg-emerald-600 text-white" };
+      }
+      if (kind === "IMG" || kind === "PNG" || /\.(png|jpe?g|gif|webp|svg|bmp)$/.test(name) || mime.startsWith("image/")) {
+        return { key: "IMG", label: "IMG", fullLabel: "Image / Photo", colorClass: "bg-purple-600 text-white" };
+      }
+      if (kind === "VID" || kind === "MP4" || /\.(mp4|webm|ogg|mov|mkv|avi)$/.test(name) || mime.startsWith("video/")) {
+        return { key: "VID", label: "VIDEO", fullLabel: "Video File", colorClass: "bg-amber-600 text-white" };
+      }
+      return { key: "FILE", label: "FILE", fullLabel: "Study File", colorClass: "bg-slate-600 text-white" };
+    }
+
+    function deriveTitleFromFileName(fileName) {
+      return String(fileName || "Study File")
+        .replace(/\.[^/.]+$/, "")
+        .replace(/[_-]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim() || "Study File";
+    }
+
+    function deriveFolderNameFromBatch(files) {
+      if (!files || files.length === 0) return "Uploaded Study Pack";
+      const first = deriveTitleFromFileName(files[0].name);
+      return first.length > 3 ? `${first} (${files.length} Files)` : `Study Pack (${files.length} Files)`;
+    }
+
     function showToast(message, type = "info") {
       const container = document.getElementById("toast-container");
       if (!container) return;
       const el = document.createElement("div");
-      const borderClass =
-        type === "error"
-          ? "border-red-500 text-red-600 dark:text-red-400"
-          : type === "success"
-          ? "border-emerald-500 text-emerald-700 dark:text-emerald-400"
-          : "border-[var(--accent-primary)]";
-      el.className = `surface-card border-l-4 ${borderClass} rounded-xl px-3.5 py-2.5 text-xs font-semibold shadow-lg pointer-events-auto transition-opacity duration-200`;
+      const accent =
+        type === "success"
+          ? "border-emerald-500/40 bg-emerald-600 text-white"
+          : type === "error"
+          ? "border-red-500/40 bg-red-600 text-white"
+          : "surface-card border-custom text-[var(--text-primary)]";
+      el.className = `pointer-events-auto px-4 py-2.5 rounded-xl border shadow-lg text-xs font-semibold transition-all duration-200 ${accent}`;
       el.textContent = message;
       container.appendChild(el);
       setTimeout(() => {
         el.style.opacity = "0";
+        el.style.transform = "translateY(6px)";
         setTimeout(() => el.remove(), 220);
-      }, 3400);
+      }, 3200);
     }
 
-    function updateSyncIndicator(connected, labelText) {
+    function updateSyncIndicator(connected, label) {
       const dot = document.getElementById("sync-dot");
-      const label = document.getElementById("sync-label");
+      const text = document.getElementById("sync-label");
       if (dot) {
-        dot.className = `w-2 h-2 rounded-full shrink-0 ${connected ? "bg-emerald-500" : "bg-amber-400"}`;
+        dot.className = `w-2 h-2 rounded-full shrink-0 ${
+          connected ? "bg-emerald-500" : "bg-amber-400"
+        }`;
       }
-      if (label) {
-        label.textContent = labelText;
-      }
+      if (text) text.textContent = label || (connected ? "Live Synced Portal" : "Local Cache Mode");
     }
 
     window.showSyncDiagnostic = function() {
       if (state.cloudConnected) {
-        showToast("Connected to Live Synced Portal (se-studydeck-au).", "success");
+        showToast("Connected to Firebase Cloud — all study files & folders sync live.", "success");
       } else {
-        showToast(
-          state.lastCloudError
-            ? `Offline / Local Cache Mode: ${state.lastCloudError}`
-            : "Connecting to Firebase Cloud...",
-          "info"
-        );
+        const detail = state.lastCloudError ? ` (${state.lastCloudError})` : "";
+        showToast(`Running in Local Cache Mode${detail}.`, "info");
       }
     };
 
-    // ==========================================================================
-    // 4. BROWSER & MOBILE HARDWARE BACK BUTTON HISTORY MANAGEMENT
-    // ==========================================================================
-    let isHandlingPopState = false;
-
-    function getCurrentUiSnapshot() {
-      return {
-        selectedSubject: state.selectedSubject,
-        currentFolderId: state.currentFolderId,
-        activeReaderNoteId: state.activeReaderNoteId || null,
-        activeModal: getOpenModalName()
-      };
-    }
-
-    function getOpenModalName() {
-      const ids = [
-        ["confirm-modal", "confirm"],
-        ["folder-modal", "folder"],
-        ["contact-developer-modal", "contact"],
-        ["admin-login-modal", "admin-login"],
-        ["admin-panel-modal", "admin-panel"],
-        ["reader-modal", "reader"]
-      ];
-      for (const [elId, name] of ids) {
-        const el = document.getElementById(elId);
-        if (el && !el.classList.contains("hidden")) return name;
-      }
-      const sidebar = document.getElementById("course-sidebar");
-      if (sidebar && !sidebar.classList.contains("-translate-x-full") && window.innerWidth < 1024) {
-        return "mobile-sidebar";
-      }
-      return null;
-    }
-
-    function pushBrowserHistoryEntry(override = {}) {
-      if (isHandlingPopState) return;
-      try {
-        const snapshot = { ...getCurrentUiSnapshot(), ...override };
-        window.history.pushState({ seStudyDeck: true, ...snapshot }, "");
-      } catch (_) {}
-    }
-
-    function popHistoryIfMatches(predicate) {
-      if (isHandlingPopState) return;
-      try {
-        const st = window.history.state;
-        if (st && st.seStudyDeck && predicate(st)) {
-          isHandlingPopState = true;
-          window.history.back();
-          setTimeout(() => {
-            isHandlingPopState = false;
-          }, 60);
-        }
-      } catch (_) {}
-    }
-
-    function pushNavSnapshot() {
-      state.navHistory.push({
-        selectedSubject: state.selectedSubject,
-        currentFolderId: state.currentFolderId
-      });
-      if (state.navHistory.length > 30) state.navHistory.shift();
-    }
-
-    window.goBackPage = function() {
-      if (state.navHistory.length > 0) {
-        const prev = state.navHistory.pop();
-        state.selectedSubject = prev.selectedSubject || "ALL";
-        state.currentFolderId = prev.currentFolderId || null;
-        renderAll();
-        return;
-      }
-      if (state.currentFolderId) {
-        window.navigateFolderUp();
-        return;
-      }
-      if (state.selectedSubject !== "ALL") {
-        state.selectedSubject = "ALL";
-        state.currentFolderId = null;
-        renderAll();
-        return;
-      }
-      if (state.searchQuery) {
-        window.resetSearchAndFilters();
-      }
-    };
-
-    window.addEventListener("popstate", (event) => {
-      isHandlingPopState = true;
-      try {
-        const target = event.state && event.state.seStudyDeck ? event.state : {
-          selectedSubject: "ALL",
-          currentFolderId: null,
-          activeReaderNoteId: null,
-          activeModal: null
-        };
-
-        if (target.activeModal !== "confirm") window.closeConfirmModal({ skipHistory: true });
-        if (target.activeModal !== "folder") window.closeFolderModal({ skipHistory: true });
-        if (target.activeModal !== "contact") window.closeContactDeveloperModal({ skipHistory: true });
-        if (target.activeModal !== "admin-login") window.closeAdminLoginModal({ skipHistory: true });
-        if (target.activeModal !== "admin-panel") window.closeAdminPanel({ skipHistory: true });
-        if (target.activeModal !== "mobile-sidebar") window.closeMobileSidebar({ skipHistory: true });
-
-        if (!target.activeReaderNoteId && state.activeReaderNoteId) {
-          window.closeReaderModal({ skipHistory: true });
-        }
-
-        state.selectedSubject = target.selectedSubject || "ALL";
-        state.currentFolderId = target.currentFolderId || null;
-        renderAll();
-
-        if (target.activeReaderNoteId && state.activeReaderNoteId !== target.activeReaderNoteId) {
-          window.openNoteReader(target.activeReaderNoteId, { skipHistory: true });
-        }
-      } finally {
-        setTimeout(() => {
-          isHandlingPopState = false;
-        }, 50);
-      }
-    });
-
-    // ==========================================================================
-    // 5. FIREBASE FIRESTORE CLOUD SYNC & CHUNKED LARGE FILE STREAMING
-    // ==========================================================================
-    function getPublicDataBasePath() {
-      return ["artifacts", state.appId, "public", "data"];
-    }
-
-    function arrayBufferToBase64(buffer) {
-      const bytes = new Uint8Array(buffer);
-      let binary = "";
-      const step = 0x8000;
-      for (let i = 0; i < bytes.length; i += step) {
-        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
-      }
-      return btoa(binary);
-    }
-
-    function base64ToUint8Array(base64) {
-      const binary = atob(base64);
-      const len = binary.length;
-      const bytes = new Uint8Array(len);
-      for (let i = 0; i < len; i++) {
-        bytes[i] = binary.charCodeAt(i);
-      }
-      return bytes;
-    }
-
-    function setUploadProgress(visible, label = "", pct = 0) {
+    function setUploadProgress(visible, label = "Syncing file to cloud...", pct = 0) {
       const box = document.getElementById("upload-progress-box");
       const lbl = document.getElementById("upload-progress-label");
       const pctEl = document.getElementById("upload-progress-pct");
@@ -1720,14 +1547,14 @@
         box.classList.add("hidden");
         return;
       }
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
       box.classList.remove("hidden");
       if (lbl) lbl.textContent = label;
-      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
       if (pctEl) pctEl.textContent = `${clamped}%`;
       if (bar) bar.style.width = `${clamped}%`;
     }
 
-    function setCloudDownloadBanner(visible, label = "", pct = 0) {
+    function setCloudDownloadBanner(visible, label = "Loading file from cloud...", pct = 0) {
       const banner = document.getElementById("cloud-download-banner");
       const lbl = document.getElementById("cloud-download-label");
       const pctEl = document.getElementById("cloud-download-pct");
@@ -1737,287 +1564,406 @@
         banner.classList.add("hidden");
         return;
       }
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
       banner.classList.remove("hidden");
       if (lbl) lbl.textContent = label;
-      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
       if (pctEl) pctEl.textContent = `${clamped}%`;
       if (bar) bar.style.width = `${clamped}%`;
     }
 
-    async function withTimeout(promise, ms = 22000) {
-      let timer;
-      const timeoutPromise = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Cloud request timed out")), ms);
-      });
-      try {
-        return await Promise.race([promise, timeoutPromise]);
-      } finally {
-        clearTimeout(timer);
-      }
+    // ==========================================================================
+    // 4. MOBILE & BROWSER BACK-BUTTON HISTORY ENGINE
+    // ==========================================================================
+    let suppressNextPopState = false;
+
+    function buildHistorySnapshot(extra = {}) {
+      return {
+        seStudyDeck: true,
+        selectedSubject: state.selectedSubject,
+        currentFolderId: state.currentFolderId,
+        activeReaderNoteId: extra.activeReaderNoteId ?? null,
+        activeModal: extra.activeModal ?? null
+      };
     }
 
-    async function uploadChunkedBlobToFirestore(noteId, blob, fileName) {
-      if (!state.db) throw new Error("Firebase database not connected.");
-      const arrayBuf = await blob.arrayBuffer();
-      const totalBytes = arrayBuf.byteLength;
-      const totalChunks = Math.max(1, Math.ceil(totalBytes / CHUNK_RAW_BYTES));
-      const basePath = getPublicDataBasePath();
+    function pushBrowserHistoryEntry(extra = {}) {
+      try {
+        window.history.pushState(buildHistorySnapshot(extra), "", window.location.href);
+      } catch (_) {}
+    }
 
-      const WRITE_BATCH_SIZE = 2;
-      let completed = 0;
-
-      for (let i = 0; i < totalChunks; i += WRITE_BATCH_SIZE) {
-        const batchPromises = [];
-        for (let j = i; j < Math.min(i + WRITE_BATCH_SIZE, totalChunks); j++) {
-          const slice = arrayBuf.slice(j * CHUNK_RAW_BYTES, (j + 1) * CHUNK_RAW_BYTES);
-          const b64 = arrayBufferToBase64(slice);
-          const chunkDocId = `${noteId}_chunk_${j}`;
-          const chunkRef = doc(state.db, ...basePath, "f26_file_chunks", chunkDocId);
-
-          const writeWithRetry = async () => {
-            for (let attempt = 1; attempt <= 3; attempt++) {
-              try {
-                await withTimeout(
-                  setDoc(chunkRef, {
-                    noteId,
-                    index: j,
-                    totalChunks,
-                    data: b64
-                  }),
-                  25000
-                );
-                return;
-              } catch (err) {
-                if (attempt === 3) throw err;
-                await new Promise((r) => setTimeout(r, 700 * attempt));
-              }
-            }
-          };
-          batchPromises.push(writeWithRetry());
+    function popHistoryIfMatches(predicate) {
+      try {
+        const cur = window.history.state;
+        if (cur && cur.seStudyDeck && predicate(cur)) {
+          suppressNextPopState = true;
+          window.history.back();
         }
+      } catch (_) {}
+    }
 
-        await Promise.all(batchPromises);
-        completed = Math.min(i + WRITE_BATCH_SIZE, totalChunks);
-        const pct = Math.round((completed / totalChunks) * 100);
-        setUploadProgress(
-          true,
-          `Syncing ${fileName} (${completed}/${totalChunks} chunks)...`,
-          pct
-        );
+    function pushNavSnapshot() {
+      state.navHistory.push({
+        selectedSubject: state.selectedSubject,
+        currentFolderId: state.currentFolderId
+      });
+      if (state.navHistory.length > 40) state.navHistory.shift();
+    }
+
+    window.goBackPage = function() {
+      if (state.searchQuery.trim()) {
+        window.resetSearchAndFilters();
+        return;
+      }
+      if (state.navHistory.length > 0) {
+        const prev = state.navHistory.pop();
+        state.selectedSubject = prev.selectedSubject;
+        state.currentFolderId = prev.currentFolderId;
+        renderAll();
+        return;
+      }
+      if (state.currentFolderId) {
+        window.navigateFolderUp();
+      } else if (state.selectedSubject !== "ALL") {
+        state.selectedSubject = "ALL";
+        state.currentFolderId = null;
+        renderAll();
+      }
+    };
+
+    window.addEventListener("popstate", (e) => {
+      if (suppressNextPopState) {
+        suppressNextPopState = false;
+        return;
+      }
+      const target = e.state;
+      if (!target || !target.seStudyDeck) {
+        window.closeConfirmModal({ skipHistory: true });
+        window.closeFolderModal({ skipHistory: true });
+        window.closeContactDeveloperModal({ skipHistory: true });
+        window.closeAdminLoginModal({ skipHistory: true });
+        window.closeAdminPanel({ skipHistory: true });
+        window.closeReaderModal({ skipHistory: true });
+        window.closeMobileSidebar({ skipHistory: true });
+        state.selectedSubject = "ALL";
+        state.currentFolderId = null;
+        renderAll();
+        return;
       }
 
-      return {
-        chunkedCloud: true,
-        chunkCount: totalChunks,
-        fileMime: blob.type || "application/octet-stream",
-        fileSize: totalBytes
-      };
+      if (target.activeModal !== "confirm") window.closeConfirmModal({ skipHistory: true });
+      if (target.activeModal !== "folder") window.closeFolderModal({ skipHistory: true });
+      if (target.activeModal !== "contact") window.closeContactDeveloperModal({ skipHistory: true });
+      if (target.activeModal !== "admin-login") window.closeAdminLoginModal({ skipHistory: true });
+      if (target.activeModal !== "admin-panel") window.closeAdminPanel({ skipHistory: true });
+      if (target.activeModal !== "mobile-sidebar") window.closeMobileSidebar({ skipHistory: true });
+
+      if (target.activeReaderNoteId) {
+        if (state.activeReaderNoteId !== target.activeReaderNoteId) {
+          window.openNoteReader(target.activeReaderNoteId, { skipHistory: true });
+        }
+      } else if (state.activeReaderNoteId) {
+        window.closeReaderModal({ skipHistory: true });
+      }
+
+      state.selectedSubject = target.selectedSubject || "ALL";
+      state.currentFolderId = target.currentFolderId || null;
+      renderAll();
+    });
+
+    try {
+      window.history.replaceState(buildHistorySnapshot(), "", window.location.href);
+    } catch (_) {}
+
+    // ==========================================================================
+    // 5. CLOUD FIRESTORE CHUNKED FILE STREAMING & CRUD SYNC
+    // ==========================================================================
+    function uint8ToBase64(bytes) {
+      let binary = "";
+      const step = 0x8000;
+      for (let i = 0; i < bytes.length; i += step) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+      }
+      return btoa(binary);
+    }
+
+    function base64ToUint8(b64) {
+      const binary = atob(b64);
+      const len = binary.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes;
+    }
+
+    async function uploadChunkedBlobToFirestore(noteId, file, labelName = "File") {
+      if (!state.db || !file) return { chunkedCloud: false, chunkCount: 0 };
+      const basePath = getPublicDataBasePath();
+      const buffer = await file.arrayBuffer();
+      const totalBytes = buffer.byteLength;
+      const totalChunks = Math.max(1, Math.ceil(totalBytes / CHUNK_RAW_BYTES));
+
+      for (let i = 0; i < totalChunks; i++) {
+        const slice = new Uint8Array(
+          buffer,
+          i * CHUNK_RAW_BYTES,
+          Math.min(CHUNK_RAW_BYTES, totalBytes - i * CHUNK_RAW_BYTES)
+        );
+        const chunkRef = doc(state.db, ...basePath, "f26_file_chunks", `${noteId}_c${i}`);
+        await withTimeout(
+          setDoc(chunkRef, {
+            noteId,
+            index: i,
+            totalChunks,
+            data: uint8ToBase64(slice)
+          }),
+          20000
+        );
+        const pct = Math.round(((i + 1) / totalChunks) * 100);
+        setUploadProgress(true, `Syncing ${labelName} (${i + 1}/${totalChunks})...`, pct);
+      }
+
+      return { chunkedCloud: true, chunkCount: totalChunks };
+    }
+
+    async function downloadChunkedBlobFromFirestore(note) {
+      if (!state.db || !note || !note.chunkCount) return null;
+      const basePath = getPublicDataBasePath();
+      const totalChunks = Number(note.chunkCount || 0);
+      const parts = [];
+
+      setCloudDownloadBanner(true, `Loading ${note.fileName || note.title}...`, 5);
+      try {
+        for (let i = 0; i < totalChunks; i++) {
+          const chunkRef = doc(state.db, ...basePath, "f26_file_chunks", `${note.id}_c${i}`);
+          let snap;
+          try {
+            snap = await withTimeout(getDoc(chunkRef), 15000);
+          } catch (_) {
+            snap = await withTimeout(getDocFromServer(chunkRef), 15000);
+          }
+          if (!snap || !snap.exists()) {
+            throw new Error(`Missing cloud chunk ${i + 1}/${totalChunks}`);
+          }
+          const data = snap.data()?.data;
+          if (!data) throw new Error(`Corrupted cloud chunk ${i + 1}`);
+          parts.push(base64ToUint8(data));
+          setCloudDownloadBanner(
+            true,
+            `Loading ${note.fileName || note.title} (${i + 1}/${totalChunks})...`,
+            Math.round(((i + 1) / totalChunks) * 100)
+          );
+        }
+
+        const blob = new Blob(parts, { type: note.fileMime || "application/octet-stream" });
+        await LocalPersistence.saveBlob(note.id, blob);
+        return blob;
+      } finally {
+        setCloudDownloadBanner(false);
+      }
     }
 
     async function deleteChunkedBlobFromFirestore(note) {
       if (!state.db || !note || !note.chunkCount) return;
       const basePath = getPublicDataBasePath();
-      const count = Number(note.chunkCount || 0);
-      for (let i = 0; i < count; i += 5) {
-        const tasks = [];
-        for (let j = i; j < Math.min(i + 5, count); j++) {
-          const ref = doc(state.db, ...basePath, "f26_file_chunks", `${note.id}_chunk_${j}`);
-          tasks.push(deleteDoc(ref).catch(() => {}));
-        }
-        await Promise.all(tasks);
-      }
-    }
-
-    async function downloadChunkedBlobFromFirestore(note) {
-      if (activeBlobDownloadPromises.has(note.id)) {
-        return activeBlobDownloadPromises.get(note.id);
-      }
-
-      const task = (async () => {
+      const totalChunks = Number(note.chunkCount || 0);
+      for (let i = 0; i < totalChunks; i++) {
         try {
-          const cachedBlob = await LocalPersistence.getBlob(note.id);
-          if (cachedBlob && cachedBlob.size > 0) {
-            return cachedBlob;
-          }
-
-          if (!state.db || !note.chunkCount) {
-            return null;
-          }
-
-          const totalChunks = Number(note.chunkCount);
-          const basePath = getPublicDataBasePath();
-          const byteArrays = new Array(totalChunks);
-          const READ_BATCH_SIZE = 3;
-          let fetched = 0;
-
-          setCloudDownloadBanner(
-            true,
-            `Loading ${note.fileName || note.title} from cloud (0%)...`,
-            0
-          );
-
-          for (let i = 0; i < totalChunks; i += READ_BATCH_SIZE) {
-            const batchPromises = [];
-            for (let j = i; j < Math.min(i + READ_BATCH_SIZE, totalChunks); j++) {
-              const chunkRef = doc(state.db, ...basePath, "f26_file_chunks", `${note.id}_chunk_${j}`);
-              const readWithRetry = async () => {
-                for (let attempt = 1; attempt <= 3; attempt++) {
-                  try {
-                    let snap;
-                    try {
-                      snap = await withTimeout(getDocFromServer(chunkRef), 20000);
-                    } catch (_) {
-                      snap = await withTimeout(getDoc(chunkRef), 20000);
-                    }
-                    if (!snap.exists() || !snap.data()?.data) {
-                      throw new Error(`Missing cloud chunk ${j + 1}/${totalChunks}`);
-                    }
-                    byteArrays[j] = base64ToUint8Array(snap.data().data);
-                    return;
-                  } catch (err) {
-                    if (attempt === 3) throw err;
-                    await new Promise((r) => setTimeout(r, 600 * attempt));
-                  }
-                }
-              };
-              batchPromises.push(readWithRetry());
-            }
-
-            await Promise.all(batchPromises);
-            fetched = Math.min(i + READ_BATCH_SIZE, totalChunks);
-            const pct = Math.round((fetched / totalChunks) * 100);
-            setCloudDownloadBanner(
-              true,
-              `Loading ${note.fileName || note.title} from cloud (${pct}%)...`,
-              pct
-            );
-          }
-
-          const assembledBlob = new Blob(byteArrays, {
-            type: note.fileMime || "application/octet-stream"
-          });
-          await LocalPersistence.saveBlob(note.id, assembledBlob);
-          return assembledBlob;
-        } finally {
-          setCloudDownloadBanner(false);
-          activeBlobDownloadPromises.delete(note.id);
-        }
-      })();
-
-      activeBlobDownloadPromises.set(note.id, task);
-      return task;
+          await deleteDoc(doc(state.db, ...basePath, "f26_file_chunks", `${note.id}_c${i}`));
+        } catch (_) {}
+      }
     }
 
     async function saveFolderToCloud(folderObj) {
       const idx = state.folders.findIndex((f) => f.id === folderObj.id);
-      if (idx >= 0) {
-        state.folders[idx] = folderObj;
-      } else {
-        state.folders.push(folderObj);
-      }
+      if (idx >= 0) state.folders[idx] = folderObj;
+      else state.folders.push(folderObj);
       LocalPersistence.saveCache();
 
       if (state.db) {
-        const basePath = getPublicDataBasePath();
-        await setDoc(doc(state.db, ...basePath, "f26_folders", folderObj.id), folderObj);
+        try {
+          const basePath = getPublicDataBasePath();
+          await withTimeout(
+            setDoc(doc(state.db, ...basePath, "f26_folders", folderObj.id), folderObj),
+            12000
+          );
+        } catch (err) {
+          state.lastCloudError = err?.message || "Could not sync folder to cloud";
+        }
       }
     }
 
     async function deleteFolderFromCloud(folderId) {
-      state.folders = state.folders.filter((f) => f.id !== folderId && f.parentId !== folderId);
+      state.folders = state.folders.filter((f) => f.id !== folderId);
       LocalPersistence.saveCache();
+
       if (state.db) {
-        const basePath = getPublicDataBasePath();
-        await deleteDoc(doc(state.db, ...basePath, "f26_folders", folderId)).catch(() => {});
+        try {
+          const basePath = getPublicDataBasePath();
+          await withTimeout(
+            deleteDoc(doc(state.db, ...basePath, "f26_folders", folderId)),
+            12000
+          );
+        } catch (_) {}
       }
     }
 
     async function saveNoteToCloud(noteObj) {
       const idx = state.notes.findIndex((n) => n.id === noteObj.id);
-      if (idx >= 0) {
-        state.notes[idx] = noteObj;
-      } else {
-        state.notes.unshift(noteObj);
-      }
+      if (idx >= 0) state.notes[idx] = noteObj;
+      else state.notes.unshift(noteObj);
       LocalPersistence.saveCache();
 
       if (state.db) {
-        const basePath = getPublicDataBasePath();
-        await setDoc(doc(state.db, ...basePath, "f26_notes", noteObj.id), noteObj);
+        try {
+          const basePath = getPublicDataBasePath();
+          await withTimeout(
+            setDoc(doc(state.db, ...basePath, "f26_notes", noteObj.id), noteObj),
+            12000
+          );
+        } catch (err) {
+          state.lastCloudError = err?.message || "Could not sync study file to cloud";
+        }
       }
     }
 
     async function deleteNoteFromCloud(noteId) {
-      const existing = state.notes.find((n) => n.id === noteId);
+      const target = state.notes.find((n) => n.id === noteId);
       state.notes = state.notes.filter((n) => n.id !== noteId);
       LocalPersistence.saveCache();
       await LocalPersistence.deleteBlob(noteId);
 
+      if (target && target.chunkCount) {
+        await deleteChunkedBlobFromFirestore(target);
+      }
       if (state.db) {
-        const basePath = getPublicDataBasePath();
-        await deleteDoc(doc(state.db, ...basePath, "f26_notes", noteId)).catch(() => {});
-        if (existing && existing.chunkCount) {
-          await deleteChunkedBlobFromFirestore(existing);
-        }
+        try {
+          const basePath = getPublicDataBasePath();
+          await withTimeout(
+            deleteDoc(doc(state.db, ...basePath, "f26_notes", noteId)),
+            12000
+          );
+        } catch (_) {}
       }
     }
 
     async function saveAuthorizedEditorToCloud(editorObj) {
       const idx = state.authorizedEditors.findIndex((e) => e.id === editorObj.id);
-      if (idx >= 0) {
-        state.authorizedEditors[idx] = editorObj;
-      } else {
-        state.authorizedEditors.push(editorObj);
-      }
-      privateSecondaryAdminsRegistry = [...state.authorizedEditors];
+      if (idx >= 0) state.authorizedEditors[idx] = editorObj;
+      else state.authorizedEditors.push(editorObj);
+      privateSecondaryAdminsRegistry = state.authorizedEditors;
       LocalPersistence.saveCache();
 
       if (state.db) {
-        const basePath = getPublicDataBasePath();
-        await setDoc(doc(state.db, ...basePath, "f26_authorized_editors", editorObj.id), editorObj);
+        try {
+          const basePath = getPublicDataBasePath();
+          await withTimeout(
+            setDoc(doc(state.db, ...basePath, "f26_authorized_editors", editorObj.id), editorObj),
+            12000
+          );
+        } catch (_) {}
       }
     }
 
     async function deleteAuthorizedEditorFromCloud(editorId) {
       state.authorizedEditors = state.authorizedEditors.filter((e) => e.id !== editorId);
-      privateSecondaryAdminsRegistry = [...state.authorizedEditors];
+      privateSecondaryAdminsRegistry = state.authorizedEditors;
       LocalPersistence.saveCache();
 
       if (state.db) {
-        const basePath = getPublicDataBasePath();
-        await deleteDoc(doc(state.db, ...basePath, "f26_authorized_editors", editorId)).catch(() => {});
+        try {
+          const basePath = getPublicDataBasePath();
+          await withTimeout(
+            deleteDoc(doc(state.db, ...basePath, "f26_authorized_editors", editorId)),
+            12000
+          );
+        } catch (_) {}
       }
     }
 
-    async function savePortalConfigToCloud(configPatch) {
-      if (typeof configPatch.developerPhone === "string") {
-        state.developerPhone = configPatch.developerPhone.trim() || DEFAULT_DEVELOPER_PHONE;
+    async function savePortalConfigToCloud(partialConfig) {
+      if (typeof partialConfig?.developerPhone === "string" && partialConfig.developerPhone.trim()) {
+        state.developerPhone = partialConfig.developerPhone.trim();
       }
       LocalPersistence.saveCache();
 
       if (state.db) {
-        const basePath = getPublicDataBasePath();
-        await setDoc(
-          doc(state.db, ...basePath, "f26_settings", "portal_config"),
-          {
-            developerPhone: state.developerPhone,
-            updatedAt: Date.now()
-          },
-          { merge: true }
-        );
+        try {
+          const basePath = getPublicDataBasePath();
+          await withTimeout(
+            setDoc(
+              doc(state.db, ...basePath, "f26_settings", "portal_config"),
+              { developerPhone: state.developerPhone, updatedAt: Date.now() },
+              { merge: true }
+            ),
+            12000
+          );
+        } catch (_) {}
       }
     }
 
     async function initCloudStorage() {
+      // Prevent noisy Firestore SDK internal retry console errors when offline or inside restricted iframes
+      try {
+        setLogLevel("silent");
+      } catch (_) {}
+
+      window.addEventListener("offline", () => {
+        state.cloudConnected = false;
+        updateSyncIndicator(false, "Local Cache Mode (Offline)");
+      });
+
+      window.addEventListener("online", () => {
+        if (!state.cloudConnected) {
+          updateSyncIndicator(false, "Reconnecting portal...");
+        }
+      });
+
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        state.cloudConnected = false;
+        state.lastCloudError = "Browser is currently offline";
+        updateSyncIndicator(false, "Local Cache Mode (Offline)");
+        return;
+      }
+
+      if (!firebaseConfig || !firebaseConfig.apiKey || !firebaseConfig.projectId) {
+        state.cloudConnected = false;
+        state.lastCloudError = "Firebase config not provided";
+        updateSyncIndicator(false, "Local Cache Mode");
+        return;
+      }
+
+      // If Firestore does not connect within 10s, cleanly indicate Local Cache Mode instead of hanging
+      const connectWatchdog = setTimeout(() => {
+        if (!state.cloudConnected) {
+          updateSyncIndicator(false, "Local Cache Mode");
+        }
+      }, 10000);
+
       try {
         const app = initializeApp(firebaseConfig);
         state.auth = getAuth(app);
-        state.db = getFirestore(app);
 
-        if (typeof __initial_auth_token !== "undefined" && __initial_auth_token) {
-          await signInWithCustomToken(state.auth, __initial_auth_token);
-        } else {
-          await signInAnonymously(state.auth);
+        // Force XHR long-polling instead of WebChannel fetch streams to prevent [code=unavailable] errors
+        // on campus/proxy networks and embedded preview iframes
+        try {
+          state.db = initializeFirestore(app, {
+            experimentalForceLongPolling: true,
+            useFetchStreams: false
+          });
+        } catch (_) {
+          state.db = getFirestore(app);
+        }
+
+        try {
+          if (typeof __initial_auth_token !== "undefined" && __initial_auth_token) {
+            await withTimeout(signInWithCustomToken(state.auth, __initial_auth_token), 10000);
+          } else {
+            await withTimeout(signInAnonymously(state.auth), 10000);
+          }
+        } catch (authErr) {
+          state.lastCloudError = authErr?.message || "Anonymous cloud auth unavailable";
         }
 
         const basePath = getPublicDataBasePath();
@@ -2025,6 +1971,7 @@
         onSnapshot(
           collection(state.db, ...basePath, "f26_folders"),
           (snap) => {
+            clearTimeout(connectWatchdog);
             const folders = [];
             snap.forEach((docSnap) => {
               folders.push({ id: docSnap.id, ...docSnap.data() });
@@ -2037,6 +1984,7 @@
             renderAll();
           },
           (err) => {
+            clearTimeout(connectWatchdog);
             state.cloudConnected = false;
             state.lastCloudError = err?.message || "Firestore read blocked";
             updateSyncIndicator(false, "Local Cache Mode");
@@ -2046,6 +1994,7 @@
         onSnapshot(
           collection(state.db, ...basePath, "f26_notes"),
           (snap) => {
+            clearTimeout(connectWatchdog);
             const notes = [];
             snap.forEach((docSnap) => {
               notes.push({ id: docSnap.id, ...docSnap.data() });
@@ -2064,6 +2013,7 @@
             }
           },
           (err) => {
+            clearTimeout(connectWatchdog);
             state.cloudConnected = false;
             state.lastCloudError = err?.message || "Firestore read blocked";
             updateSyncIndicator(false, "Local Cache Mode");
@@ -2105,6 +2055,7 @@
           () => {}
         );
       } catch (err) {
+        clearTimeout(connectWatchdog);
         state.cloudConnected = false;
         state.lastCloudError = err?.message || "Connection failed";
         updateSyncIndicator(false, "Local Cache Mode");
@@ -2572,27 +2523,43 @@
       section.classList.remove("hidden");
       countBadge.textContent = String(matchingFolders.length);
 
+      const canManageFolders = canCurrentUserManageFolders();
+
       grid.innerHTML = matchingFolders
         .map((f) => {
           const itemCount = state.notes.filter((n) => n.folderId === f.id).length;
           const subCount = state.folders.filter((sub) => sub.parentId === f.id).length;
           return `
             <div onclick="window.openFolder('${f.id}')" role="button" tabindex="0"
-              class="folder-tile rounded-2xl p-4 cursor-pointer flex items-center justify-between gap-3">
-              <div class="flex items-center gap-3 min-w-0">
-                <div class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style="background-color: var(--folder-bg); color: var(--folder-icon);">
-                  <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                    <path d="M2 6a2 2 0 012-2h5l2 2h5a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" />
-                  </svg>
+              class="folder-tile rounded-2xl p-4 cursor-pointer flex flex-col justify-between gap-3">
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style="background-color: var(--folder-bg); color: var(--folder-icon);">
+                    <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+                      <path d="M2 6a2 2 0 012-2h5l2 2h5a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" />
+                    </svg>
+                  </div>
+                  <div class="min-w-0">
+                    <h3 class="font-bold text-sm truncate">${escapeHtml(f.name)}</h3>
+                    <p class="text-xs text-muted-custom mt-0.5">
+                      ${itemCount} file${itemCount === 1 ? "" : "s"}${subCount > 0 ? ` • ${subCount} subfolder${subCount === 1 ? "" : "s"}` : ""}
+                    </p>
+                  </div>
                 </div>
-                <div class="min-w-0">
-                  <h3 class="font-bold text-sm truncate">${escapeHtml(f.name)}</h3>
-                  <p class="text-xs text-muted-custom mt-0.5">
-                    ${itemCount} file${itemCount === 1 ? "" : "s"}${subCount > 0 ? ` • ${subCount} subfolder${subCount === 1 ? "" : "s"}` : ""}
-                  </p>
-                </div>
+                <span class="text-xs font-semibold text-[var(--accent-primary)] shrink-0">Open →</span>
               </div>
-              <span class="text-xs font-semibold text-[var(--accent-primary)] shrink-0">Open →</span>
+              ${
+                canManageFolders
+                  ? `<div class="pt-2.5 border-t border-custom flex items-center justify-end gap-2" onclick="event.stopPropagation()">
+                      <button type="button" onclick="window.openEditFolderModal('${f.id}')" class="px-2.5 py-1.5 rounded-xl border border-custom surface-alt hover:border-[var(--accent-primary)] text-[11px] font-semibold transition">
+                        Rename
+                      </button>
+                      <button type="button" onclick="window.confirmDeleteFolder('${f.id}')" class="px-2.5 py-1.5 rounded-xl bg-red-600/10 hover:bg-red-600 text-red-600 hover:text-white border border-red-500/30 text-[11px] font-semibold transition">
+                        Delete
+                      </button>
+                    </div>`
+                  : ""
+              }
             </div>
           `;
         })
@@ -2654,6 +2621,9 @@
 
       emptyState.classList.add("hidden");
 
+      const canEdit = canCurrentUserUploadNotes();
+      const canDelete = canCurrentUserDeleteNotes();
+
       grid.innerHTML = filtered
         .map((n) => {
           const cat = inferFileCategory(n);
@@ -2697,16 +2667,47 @@
                 }
               </div>
 
-              <div class="pt-2.5 border-t border-custom flex items-center justify-between gap-2 flex-wrap">
-                <span class="text-xs text-muted-custom truncate max-w-[45%]">📁 ${escapeHtml(folderLabel)}</span>
-                <div class="flex items-center gap-2">
-                  <button type="button" onclick="window.downloadNoteDirectly('${n.id}')" class="px-3 py-1.5 rounded-xl border border-custom surface-alt hover:opacity-90 text-xs font-semibold">
-                    Save ${cat.label}
-                  </button>
-                  <button type="button" onclick="window.openNoteReader('${n.id}')" class="btn-accent px-3.5 py-1.5 rounded-xl text-xs font-semibold shadow-xs">
-                    ${primaryBtnLabel}
-                  </button>
+              <div class="space-y-2.5">
+                <div class="pt-2.5 border-t border-custom flex items-center justify-between gap-2 flex-wrap">
+                  <span class="text-xs text-muted-custom truncate max-w-[40%]">📁 ${escapeHtml(folderLabel)}</span>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <button type="button" onclick="window.copyNoteShareLink('${n.id}')" title="Copy Share Link" class="px-2.5 py-1.5 rounded-xl border border-custom surface-alt hover:border-[var(--accent-primary)] text-xs font-semibold transition">
+                      Share
+                    </button>
+                    <button type="button" onclick="window.downloadNoteDirectly('${n.id}')" class="px-3 py-1.5 rounded-xl border border-custom surface-alt hover:opacity-90 text-xs font-semibold">
+                      Save ${cat.label}
+                    </button>
+                    <button type="button" onclick="window.openNoteReader('${n.id}')" class="btn-accent px-3.5 py-1.5 rounded-xl text-xs font-semibold shadow-xs">
+                      ${primaryBtnLabel}
+                    </button>
+                  </div>
                 </div>
+                ${
+                  canEdit || canDelete
+                    ? `<div class="pt-2 border-t border-custom/70 flex items-center justify-between gap-2 flex-wrap">
+                        <span class="text-[11px] font-semibold text-muted-custom">Admin Actions</span>
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          ${
+                            canEdit
+                              ? `<button type="button" onclick="window.togglePinNote('${n.id}')" class="px-2.5 py-1.5 rounded-xl border border-custom surface-alt hover:border-[var(--accent-primary)] text-[11px] font-semibold transition">
+                                  ${n.pinned ? "Unpin" : "Pin"}
+                                </button>
+                                <button type="button" onclick="window.openEditNoteEditor('${n.id}')" class="px-2.5 py-1.5 rounded-xl border border-custom surface-alt hover:border-[var(--accent-primary)] text-[11px] font-semibold transition">
+                                  Edit
+                                </button>`
+                              : ""
+                          }
+                          ${
+                            canDelete
+                              ? `<button type="button" onclick="window.confirmDeleteNote('${n.id}')" class="px-2.5 py-1.5 rounded-xl bg-red-600/10 hover:bg-red-600 text-red-600 hover:text-white border border-red-500/30 text-[11px] font-semibold transition">
+                                  Delete
+                                </button>`
+                              : ""
+                          }
+                        </div>
+                      </div>`
+                    : ""
+                }
               </div>
             </article>
           `;
@@ -2780,6 +2781,8 @@
 
       const editBtn = document.getElementById("reader-admin-edit-btn");
       editBtn.classList.toggle("hidden", !canCurrentUserUploadNotes());
+      const deleteBtn = document.getElementById("reader-admin-delete-btn");
+      if (deleteBtn) deleteBtn.classList.toggle("hidden", !canCurrentUserDeleteNotes());
 
       const modal = document.getElementById("reader-modal");
       modal.classList.remove("hidden");
@@ -2903,11 +2906,49 @@
 
     window.copyActiveNoteLink = function() {
       if (!state.activeReaderNoteId) return;
-      const shareUrl = `${window.location.origin}${window.location.pathname}?note=${encodeURIComponent(state.activeReaderNoteId)}`;
-      navigator.clipboard?.writeText(shareUrl).then(
-        () => showToast("Direct study file share link copied!", "success"),
-        () => showToast(shareUrl, "info")
-      );
+      window.copyNoteShareLink(state.activeReaderNoteId);
+    };
+
+    window.copyNoteShareLink = function(noteId) {
+      if (!noteId) return;
+      const shareUrl = `${window.location.origin}${window.location.pathname}?note=${encodeURIComponent(noteId)}`;
+      const fallbackCopy = () => {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = shareUrl;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+          showToast("Direct study file share link copied!", "success");
+        } catch (_) {
+          showToast(shareUrl, "info");
+        }
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(shareUrl).then(
+          () => showToast("Direct study file share link copied!", "success"),
+          fallbackCopy
+        );
+      } else {
+        fallbackCopy();
+      }
+    };
+
+    window.togglePinNote = async function(noteId) {
+      if (!canCurrentUserUploadNotes()) return;
+      const note = state.notes.find((n) => n.id === noteId);
+      if (!note) return;
+      const updated = {
+        ...note,
+        pinned: !note.pinned,
+        updatedAt: Date.now()
+      };
+      await saveNoteToCloud(updated);
+      renderAll();
+      showToast(updated.pinned ? "Pinned study file to top!" : "Unpinned study file.", "success");
     };
 
     window.downloadNoteDirectly = async function(noteId) {
@@ -2950,497 +2991,16 @@
       }
     };
 
-    // ==========================================================================
-    // 9. ADMIN AUTHENTICATION & PANEL TAB NAVIGATION
-    // ==========================================================================
-    window.openAdminLoginModal = function() {
-      if (hasAnyPanelAccess()) {
-        window.openAdminPanel("manage");
-        return;
-      }
-      document.getElementById("admin-login-error").classList.add("hidden");
-      document.getElementById("admin-login-form").reset();
-      const modal = document.getElementById("admin-login-modal");
-      const wasHidden = modal.classList.contains("hidden");
-      modal.classList.remove("hidden");
-      modal.classList.add("flex");
-      if (wasHidden) {
-        pushBrowserHistoryEntry({ activeModal: "admin-login" });
-      }
-      document.getElementById("admin-email-input").focus();
-    };
-
-    window.closeAdminLoginModal = function(opts = {}) {
-      const modal = document.getElementById("admin-login-modal");
-      const wasOpen = !modal.classList.contains("hidden");
-      modal.classList.add("hidden");
-      modal.classList.remove("flex");
-      if (wasOpen && !opts.skipHistory) {
-        popHistoryIfMatches((h) => h.activeModal === "admin-login");
-      }
-    };
-
-    document.getElementById("admin-login-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const email = (document.getElementById("admin-email-input").value || "").trim().toLowerCase();
-      const password = document.getElementById("admin-password-input").value || "";
-      const errEl = document.getElementById("admin-login-error");
-
-      let encodedEmail = "";
-      let encodedPass = "";
-      try {
-        encodedEmail = btoa(email);
-        encodedPass = btoa(password);
-      } catch (_) {}
-
-      if (PRIMARY_EMAIL_DIGESTS.includes(encodedEmail) && PRIMARY_PASS_DIGESTS.includes(encodedPass)) {
-        state.currentUser = {
-          role: "super_admin",
-          name: PRIMARY_ADMIN_NAME,
-          email
-        };
-        LocalPersistence.saveSession(state.currentUser);
-        window.closeAdminLoginModal({ skipHistory: true });
-        renderAll();
-        showToast(`Signed in as Primary Admin (${PRIMARY_ADMIN_NAME})`, "success");
-        return;
-      }
-
-      if (privateSecondaryAdminsRegistry.length === 0 && state.db) {
-        try {
-          const snap = await getDocs(
-            collection(state.db, ...getPublicDataBasePath(), "f26_authorized_editors")
-          );
-          const fetched = [];
-          snap.forEach((d) => fetched.push({ id: d.id, ...d.data() }));
-          if (fetched.length > 0) {
-            privateSecondaryAdminsRegistry = fetched;
-            state.authorizedEditors = fetched;
-            LocalPersistence.saveCache();
-          }
-        } catch (_) {}
-      }
-
-      const matchedEditor = privateSecondaryAdminsRegistry.find(
-        (ed) => ed.email && ed.email.toLowerCase() === email && ed.password === password
-      );
-      if (matchedEditor) {
-        state.currentUser = {
-          role: "secondary_admin",
-          id: matchedEditor.id,
-          name: matchedEditor.name,
-          email: matchedEditor.email,
-          canManageFolders: Boolean(matchedEditor.canManageFolders),
-          canUploadNotes: Boolean(matchedEditor.canUploadNotes),
-          canDeleteNotes: Boolean(matchedEditor.canDeleteNotes)
-        };
-        LocalPersistence.saveSession(state.currentUser);
-        window.closeAdminLoginModal({ skipHistory: true });
-        renderAll();
-        showToast(`Signed in as Secondary Admin (${matchedEditor.name})`, "success");
-        return;
-      }
-
-      errEl.classList.remove("hidden");
-    });
-
-    window.logoutAdmin = function(opts = {}) {
-      const performLogout = () => {
-        state.currentUser = null;
-        LocalPersistence.saveSession(null);
-        window.closeAdminPanel({ skipHistory: true });
-        renderAll();
-        showToast("Signed out of Admin Portal.", "info");
-      };
-
-      if (opts && opts.skipConfirm) {
-        performLogout();
-        return;
-      }
-
-      const roleText = isSuperAdmin()
-        ? `Primary Admin (${PRIMARY_ADMIN_NAME})`
-        : `Secondary Admin (${state.currentUser?.name || "Admin"})`;
-
-      window.openConfirmModal(
-        "Sign Out",
-        `Are you sure you want to sign out as ${roleText}?`,
-        performLogout
-      );
-    };
-
-    window.openAdminPanel = function(tabName = "manage") {
-      if (!hasAnyPanelAccess()) {
-        window.openAdminLoginModal();
-        return;
-      }
-
-      document.getElementById("panel-role-pill").textContent = isSuperAdmin()
-        ? "PRIMARY ADMIN"
-        : "SECONDARY ADMIN";
-      document.getElementById("panel-signed-in-summary").innerHTML = `Signed in as <strong>${escapeHtml(
-        state.currentUser.name
-      )}</strong> (${escapeHtml(state.currentUser.email)})`;
-
-      document.getElementById("tab-btn-editors").classList.toggle("hidden", !isSuperAdmin());
-      document.getElementById("tab-btn-settings").classList.toggle("hidden", !isSuperAdmin());
-      document.getElementById("tab-btn-editor").classList.toggle("hidden", !canCurrentUserUploadNotes());
-
-      if (isSuperAdmin()) {
-        mountSecondaryAdminsTab();
-        mountPrimaryAdminSettingsTab();
-      }
-
-      populateAdminSubjectSelectors();
-      renderAdminManagerLists();
-
-      const modal = document.getElementById("admin-panel-modal");
-      const wasHidden = modal.classList.contains("hidden");
-      modal.classList.remove("hidden");
-      modal.classList.add("flex");
-      if (wasHidden) {
-        pushBrowserHistoryEntry({ activeModal: "admin-panel" });
-      }
-      window.switchAdminTab(tabName);
-    };
-
-    window.closeAdminPanel = function(opts = {}) {
-      const modal = document.getElementById("admin-panel-modal");
-      const wasOpen = !modal.classList.contains("hidden");
-      modal.classList.add("hidden");
-      modal.classList.remove("flex");
-      if (wasOpen && !opts.skipHistory) {
-        popHistoryIfMatches((h) => h.activeModal === "admin-panel");
-      }
-    };
-
-    window.switchAdminTab = function(tabName) {
-      const tabs = ["manage", "editor", "editors", "settings"];
-      tabs.forEach((t) => {
-        const panel = document.getElementById(`admin-tab-${t}`);
-        const btn = document.getElementById(`tab-btn-${t}`);
-        if (panel) panel.classList.toggle("hidden", t !== tabName);
-        if (btn) {
-          btn.classList.toggle("border-[var(--accent-primary)]", t === tabName);
-          btn.classList.toggle("border-transparent", t !== tabName);
-          btn.classList.toggle("text-[var(--accent-primary)]", t === tabName);
-        }
-      });
-    };
-
-    // ==========================================================================
-    // 10. ADMIN MANAGER LISTS, FOLDER CRUD & MULTI-FILE UPLOAD QUEUE
-    // ==========================================================================
-    function populateAdminSubjectSelectors() {
-      const manageSubFilter = document.getElementById("admin-manage-subject-filter");
-      const noteCourseSel = document.getElementById("note-course-select");
-      const folderSubSel = document.getElementById("folder-subject-select");
-
-      const prevManageSub = manageSubFilter.value || "ALL";
-      manageSubFilter.innerHTML =
-        `<option value="ALL">All 9 Subjects</option>` +
-        COURSES.map((c) => `<option value="${c.code}">${c.code} — ${escapeHtml(c.shortTitle)}</option>`).join("");
-      manageSubFilter.value = prevManageSub;
-
-      const courseOptions = COURSES.map(
-        (c) => `<option value="${c.code}">${c.code} — ${escapeHtml(c.title)}</option>`
-      ).join("");
-      noteCourseSel.innerHTML = courseOptions;
-      folderSubSel.innerHTML = courseOptions;
-
-      if (state.selectedSubject !== "ALL") {
-        noteCourseSel.value = state.selectedSubject;
-        folderSubSel.value = state.selectedSubject;
-      }
-
-      updateNoteFolderDropdown();
-      updateAdminManageFolderFilter();
-    }
-
-    function updateNoteFolderDropdown() {
-      const courseCode = document.getElementById("note-course-select").value;
-      const folderSel = document.getElementById("note-folder-select");
-      const subjectFolders = state.folders.filter((f) => f.subjectCode === courseCode);
-      folderSel.innerHTML =
-        `<option value="">Subject Root (No Folder)</option>` +
-        subjectFolders
-          .map((f) => `<option value="${f.id}">📁 ${escapeHtml(getFolderPathLabel(courseCode, f.id))}</option>`)
-          .join("");
-      if (state.currentFolderId && subjectFolders.some((f) => f.id === state.currentFolderId)) {
-        folderSel.value = state.currentFolderId;
-      }
-    }
-
-    function updateAdminManageFolderFilter() {
-      const subFilter = document.getElementById("admin-manage-subject-filter").value;
-      const folderFilter = document.getElementById("admin-manage-folder-filter");
-      const folders =
-        subFilter === "ALL"
-          ? state.folders
-          : state.folders.filter((f) => f.subjectCode === subFilter);
-      folderFilter.innerHTML =
-        `<option value="ALL">All Folders</option><option value="ROOT">Root Only</option>` +
-        folders
-          .map((f) => `<option value="${f.id}">${escapeHtml(f.subjectCode)}: ${escapeHtml(f.name)}</option>`)
-          .join("");
-    }
-
-    document.getElementById("note-course-select").addEventListener("change", updateNoteFolderDropdown);
-    document.getElementById("admin-manage-subject-filter").addEventListener("change", () => {
-      updateAdminManageFolderFilter();
-      renderAdminManagerLists();
-    });
-    document.getElementById("admin-manage-folder-filter").addEventListener("change", renderAdminManagerLists);
-    document.getElementById("admin-manage-search").addEventListener("input", renderAdminManagerLists);
-
-    function renderAdminManagerLists() {
-      const subFilter = document.getElementById("admin-manage-subject-filter").value || "ALL";
-      const folderFilter = document.getElementById("admin-manage-folder-filter").value || "ALL";
-      const q = (document.getElementById("admin-manage-search").value || "").trim().toLowerCase();
-
-      const foldersListEl = document.getElementById("admin-folders-list");
-      const notesListEl = document.getElementById("admin-notes-list");
-
-      const visibleFolders = state.folders.filter((f) => {
-        if (subFilter !== "ALL" && f.subjectCode !== subFilter) return false;
-        if (q && !`${f.name} ${f.subjectCode}`.toLowerCase().includes(q)) return false;
-        return true;
-      });
-
-      foldersListEl.innerHTML =
-        visibleFolders.length === 0
-          ? `<p class="text-xs text-muted-custom col-span-2">No folders match this filter.</p>`
-          : visibleFolders
-              .map(
-                (f) => `
-              <div class="p-3 rounded-xl border border-custom surface-alt flex items-center justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="flex items-center gap-1.5">
-                    <span class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-accent">${escapeHtml(f.subjectCode)}</span>
-                    <span class="text-xs font-bold truncate">📁 ${escapeHtml(f.name)}</span>
-                  </div>
-                  <p class="text-[11px] text-muted-custom truncate mt-0.5">${escapeHtml(getFolderPathLabel(f.subjectCode, f.id))}</p>
-                </div>
-                ${
-                  canCurrentUserManageFolders()
-                    ? `<div class="flex items-center gap-1.5 shrink-0">
-                        <button type="button" onclick="window.openEditFolderModal('${f.id}')" class="px-2.5 py-1 rounded-lg border border-custom surface-card text-[11px] font-semibold">Rename</button>
-                        <button type="button" onclick="window.confirmDeleteFolder('${f.id}')" class="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-semibold">Delete</button>
-                      </div>`
-                    : ""
-                }
-              </div>
-            `
-              )
-              .join("");
-
-      const visibleNotes = state.notes.filter((n) => {
-        if (subFilter !== "ALL" && n.subjectCode !== subFilter) return false;
-        if (folderFilter === "ROOT" && n.folderId) return false;
-        if (folderFilter !== "ALL" && folderFilter !== "ROOT" && n.folderId !== folderFilter) return false;
-        if (q && !`${n.title} ${n.fileName || ""} ${n.subjectCode}`.toLowerCase().includes(q)) return false;
-        return true;
-      });
-
-      notesListEl.innerHTML =
-        visibleNotes.length === 0
-          ? `<p class="text-xs text-muted-custom">No study files match this filter.</p>`
-          : visibleNotes
-              .map((n) => {
-                const cat = inferFileCategory(n);
-                return `
-                  <div class="p-3 rounded-xl border border-custom surface-alt flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <div class="min-w-0">
-                      <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-accent">${escapeHtml(n.subjectCode)}</span>
-                        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${cat.colorClass}">${cat.label}</span>
-                        <span class="text-xs font-bold truncate">${escapeHtml(n.title)}</span>
-                      </div>
-                      <p class="text-[11px] text-muted-custom truncate mt-0.5">
-                        📁 ${escapeHtml(getFolderPathLabel(n.subjectCode, n.folderId))} &bull; ${formatDateShort(n.updatedAt || n.createdAt)}
-                      </p>
-                    </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                      <button type="button" onclick="window.openNoteReader('${n.id}')" class="px-2.5 py-1 rounded-lg border border-custom surface-card text-[11px] font-semibold">View</button>
-                      ${
-                        canCurrentUserUploadNotes()
-                          ? `<button type="button" onclick="window.openEditNoteEditor('${n.id}')" class="px-2.5 py-1 rounded-lg border border-custom surface-card text-[11px] font-semibold">Edit</button>`
-                          : ""
-                      }
-                      ${
-                        canCurrentUserDeleteNotes()
-                          ? `<button type="button" onclick="window.confirmDeleteNote('${n.id}')" class="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-semibold">Delete</button>`
-                          : ""
-                      }
-                    </div>
-                  </div>
-                `;
-              })
-              .join("");
-    }
-
-    // Folder Modal Handlers
-    function updateFolderParentOptions(courseCode, excludeId = null) {
-      const parentSel = document.getElementById("folder-parent-select");
-      const folders = state.folders.filter(
-        (f) => f.subjectCode === courseCode && f.id !== excludeId
-      );
-      parentSel.innerHTML =
-        `<option value="">Root of Subject</option>` +
-        folders
-          .map((f) => `<option value="${f.id}">📁 ${escapeHtml(getFolderPathLabel(courseCode, f.id))}</option>`)
-          .join("");
-    }
-
-    document.getElementById("folder-subject-select").addEventListener("change", (e) => {
-      updateFolderParentOptions(e.target.value, document.getElementById("edit-folder-id").value || null);
-    });
-
-    window.openCreateFolderModal = function() {
-      if (!canCurrentUserManageFolders()) return;
-      document.getElementById("folder-modal-title").textContent = "Create New Folder";
-      document.getElementById("edit-folder-id").value = "";
-      document.getElementById("folder-name-input").value = "";
-      const subSel = document.getElementById("folder-subject-select");
-      subSel.innerHTML = COURSES.map(
-        (c) => `<option value="${c.code}">${c.code} — ${escapeHtml(c.shortTitle)}</option>`
-      ).join("");
-      if (state.selectedSubject !== "ALL") {
-        subSel.value = state.selectedSubject;
-      }
-      updateFolderParentOptions(subSel.value);
-      if (state.currentFolderId) {
-        document.getElementById("folder-parent-select").value = state.currentFolderId;
-      }
-      const modal = document.getElementById("folder-modal");
-      const wasHidden = modal.classList.contains("hidden");
-      modal.classList.remove("hidden");
-      modal.classList.add("flex");
-      if (wasHidden) {
-        pushBrowserHistoryEntry({ activeModal: "folder" });
-      }
-    };
-
-    window.openEditFolderModal = function(folderId) {
-      const folder = getFolderById(folderId);
-      if (!folder) return;
-      document.getElementById("folder-modal-title").textContent = "Rename / Move Folder";
-      document.getElementById("edit-folder-id").value = folder.id;
-      document.getElementById("folder-name-input").value = folder.name;
-      const subSel = document.getElementById("folder-subject-select");
-      subSel.innerHTML = COURSES.map(
-        (c) => `<option value="${c.code}">${c.code} — ${escapeHtml(c.shortTitle)}</option>`
-      ).join("");
-      subSel.value = folder.subjectCode;
-      updateFolderParentOptions(folder.subjectCode, folder.id);
-      document.getElementById("folder-parent-select").value = folder.parentId || "";
-      const modal = document.getElementById("folder-modal");
-      const wasHidden = modal.classList.contains("hidden");
-      modal.classList.remove("hidden");
-      modal.classList.add("flex");
-      if (wasHidden) {
-        pushBrowserHistoryEntry({ activeModal: "folder" });
-      }
-    };
-
-    window.closeFolderModal = function(opts = {}) {
-      const modal = document.getElementById("folder-modal");
-      const wasOpen = !modal.classList.contains("hidden");
-      modal.classList.add("hidden");
-      modal.classList.remove("flex");
-      if (wasOpen && !opts.skipHistory) {
-        popHistoryIfMatches((h) => h.activeModal === "folder");
-      }
-    };
-
-    document.getElementById("folder-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const editId = document.getElementById("edit-folder-id").value.trim();
-      const subjectCode = document.getElementById("folder-subject-select").value;
-      const parentId = document.getElementById("folder-parent-select").value || null;
-      const name = document.getElementById("folder-name-input").value.trim();
-      if (!name) return;
-
-      const existing = editId ? getFolderById(editId) : null;
-      const folderObj = {
-        id: editId || generateId("folder"),
-        subjectCode,
-        parentId,
-        name,
-        createdAt: existing ? existing.createdAt : Date.now(),
-        updatedAt: Date.now()
-      };
-
-      await saveFolderToCloud(folderObj);
-      window.closeFolderModal({ skipHistory: true });
-      updateNoteFolderDropdown();
-      updateAdminManageFolderFilter();
-      renderAll();
-      showToast(editId ? "Folder updated!" : `Folder "${name}" created!`, "success");
-    });
-
-    // Custom Confirmation Dialog
-    let confirmCallback = null;
-    window.openConfirmModal = function(title, message, onConfirm) {
-      document.getElementById("confirm-modal-title").textContent = title;
-      document.getElementById("confirm-modal-message").textContent = message;
-      confirmCallback = onConfirm;
-      const modal = document.getElementById("confirm-modal");
-      const wasHidden = modal.classList.contains("hidden");
-      modal.classList.remove("hidden");
-      modal.classList.add("flex");
-      if (wasHidden) {
-        pushBrowserHistoryEntry({ activeModal: "confirm" });
-      }
-    };
-
-    window.closeConfirmModal = function(opts = {}) {
-      confirmCallback = null;
-      const modal = document.getElementById("confirm-modal");
-      const wasOpen = !modal.classList.contains("hidden");
-      modal.classList.add("hidden");
-      modal.classList.remove("flex");
-      if (wasOpen && !opts.skipHistory) {
-        popHistoryIfMatches((h) => h.activeModal === "confirm");
-      }
-    };
-
-    document.getElementById("confirm-modal-ok-btn").addEventListener("click", async () => {
-      const cb = confirmCallback;
-      window.closeConfirmModal({ skipHistory: true });
-      if (typeof cb === "function") {
-        await cb();
-      }
-    });
-
-    window.confirmDeleteFolder = function(folderId) {
-      const folder = getFolderById(folderId);
-      if (!folder) return;
-      window.openConfirmModal(
-        "Delete Folder",
-        `Delete folder "${folder.name}"? Files inside will remain in the course root.`,
-        async () => {
-          state.notes.forEach((n) => {
-            if (n.folderId === folderId) {
-              n.folderId = null;
-              saveNoteToCloud(n);
-            }
-          });
-          await deleteFolderFromCloud(folderId);
-          if (state.currentFolderId === folderId) state.currentFolderId = null;
-          renderAll();
-          showToast("Folder deleted.", "info");
-        }
-      );
-    };
-
-    window.confirmDeleteNote = function(noteId) {
+    window.deleteActiveNoteFromReader = function() {
+      const noteId = state.activeReaderNoteId;
+      if (!noteId || !canCurrentUserDeleteNotes()) return;
       const note = state.notes.find((n) => n.id === noteId);
       if (!note) return;
       window.openConfirmModal(
         "Delete Study File",
         `Are you sure you want to delete "${note.title}"?`,
         async () => {
+          window.closeReaderModal({ skipHistory: true });
           await deleteNoteFromCloud(noteId);
           renderAll();
           showToast("Study file deleted.", "info");
@@ -3835,6 +3395,537 @@
     });
 
     // ==========================================================================
+    // 9. ADMIN SIGN-IN, SIGN-OUT CONFIRMATION, CONFIRM MODAL & ADMIN PANEL
+    // ==========================================================================
+    function safeBase64Encode(str) {
+      try {
+        return btoa(unescape(encodeURIComponent(String(str || ""))));
+      } catch (_) {
+        return "";
+      }
+    }
+
+    let pendingConfirmAction = null;
+
+    window.openConfirmModal = function(title, message, onConfirm) {
+      pendingConfirmAction = typeof onConfirm === "function" ? onConfirm : null;
+      document.getElementById("confirm-modal-title").textContent = title || "Confirm Action";
+      document.getElementById("confirm-modal-message").textContent = message || "Are you sure you want to continue?";
+      const modal = document.getElementById("confirm-modal");
+      const wasHidden = modal.classList.contains("hidden");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+      if (wasHidden) {
+        pushBrowserHistoryEntry({ activeModal: "confirm" });
+      }
+    };
+
+    window.closeConfirmModal = function(opts = {}) {
+      const modal = document.getElementById("confirm-modal");
+      const wasOpen = modal && !modal.classList.contains("hidden");
+      pendingConfirmAction = null;
+      if (modal) {
+        modal.classList.add("hidden");
+        modal.classList.remove("flex");
+      }
+      if (wasOpen && !opts.skipHistory) {
+        popHistoryIfMatches((h) => h.activeModal === "confirm");
+      }
+    };
+
+    document.getElementById("confirm-modal-ok-btn").addEventListener("click", async () => {
+      const fn = pendingConfirmAction;
+      window.closeConfirmModal({ skipHistory: true });
+      if (fn) {
+        try {
+          await fn();
+        } catch (err) {
+          showToast(err?.message || "Action could not be completed.", "error");
+        }
+      }
+    });
+
+    window.openAdminLoginModal = function(opts = {}) {
+      if (hasAnyPanelAccess()) {
+        window.openAdminPanel("manage");
+        return;
+      }
+      const errEl = document.getElementById("admin-login-error");
+      if (errEl) errEl.classList.add("hidden");
+      const passEl = document.getElementById("admin-password-input");
+      if (passEl) passEl.value = "";
+      const modal = document.getElementById("admin-login-modal");
+      const wasHidden = modal.classList.contains("hidden");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+      if (wasHidden && !opts.skipHistory) {
+        pushBrowserHistoryEntry({ activeModal: "admin-login" });
+      }
+      setTimeout(() => document.getElementById("admin-email-input")?.focus(), 40);
+    };
+
+    window.closeAdminLoginModal = function(opts = {}) {
+      const modal = document.getElementById("admin-login-modal");
+      const wasOpen = modal && !modal.classList.contains("hidden");
+      if (modal) {
+        modal.classList.add("hidden");
+        modal.classList.remove("flex");
+      }
+      if (wasOpen && !opts.skipHistory) {
+        popHistoryIfMatches((h) => h.activeModal === "admin-login");
+      }
+    };
+
+    document.getElementById("admin-login-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const email = (document.getElementById("admin-email-input").value || "").trim().toLowerCase();
+      const password = (document.getElementById("admin-password-input").value || "").trim();
+      const errEl = document.getElementById("admin-login-error");
+
+      const emailDigest = safeBase64Encode(email);
+      const passDigest = safeBase64Encode(password);
+
+      if (PRIMARY_EMAIL_DIGESTS.includes(emailDigest) && PRIMARY_PASS_DIGESTS.includes(passDigest)) {
+        state.currentUser = {
+          role: "super_admin",
+          name: PRIMARY_ADMIN_NAME,
+          email,
+          canManageFolders: true,
+          canUploadNotes: true,
+          canDeleteNotes: true
+        };
+        LocalPersistence.saveSession(state.currentUser);
+        if (errEl) errEl.classList.add("hidden");
+        window.closeAdminLoginModal({ skipHistory: true });
+        renderAll();
+        showToast(`Signed in as Primary Admin (${PRIMARY_ADMIN_NAME}).`, "success");
+        return;
+      }
+
+      const matchedSecondary = (privateSecondaryAdminsRegistry || []).find(
+        (ed) => String(ed.email || "").trim().toLowerCase() === email && String(ed.password || "").trim() === password
+      );
+
+      if (matchedSecondary) {
+        state.currentUser = {
+          role: "secondary_admin",
+          id: matchedSecondary.id,
+          name: matchedSecondary.name || email,
+          email,
+          canManageFolders: Boolean(matchedSecondary.canManageFolders),
+          canUploadNotes: Boolean(matchedSecondary.canUploadNotes),
+          canDeleteNotes: Boolean(matchedSecondary.canDeleteNotes)
+        };
+        LocalPersistence.saveSession(state.currentUser);
+        if (errEl) errEl.classList.add("hidden");
+        window.closeAdminLoginModal({ skipHistory: true });
+        renderAll();
+        showToast(`Signed in as Secondary Admin (${state.currentUser.name}).`, "success");
+        return;
+      }
+
+      if (errEl) errEl.classList.remove("hidden");
+    });
+
+    window.logoutAdmin = function() {
+      if (!hasAnyPanelAccess()) return;
+      window.openConfirmModal(
+        "Confirm Sign Out",
+        "Are you sure you want to sign out of your admin session?",
+        () => {
+          state.currentUser = null;
+          LocalPersistence.saveSession(null);
+          window.closeAdminPanel({ skipHistory: true });
+          renderAll();
+          showToast("Signed out safely.", "info");
+        }
+      );
+    };
+
+    window.openAdminPanel = function(initialTab = "manage", opts = {}) {
+      if (!hasAnyPanelAccess()) {
+        window.openAdminLoginModal();
+        return;
+      }
+
+      const rolePill = document.getElementById("panel-role-pill");
+      const summary = document.getElementById("panel-signed-in-summary");
+      const tabEditorsBtn = document.getElementById("tab-btn-editors");
+      const tabSettingsBtn = document.getElementById("tab-btn-settings");
+      const tabEditorBtn = document.getElementById("tab-btn-editor");
+      const panelNewFolderBtn = document.getElementById("panel-new-folder-btn");
+      const panelAddNoteBtn = document.getElementById("panel-add-note-btn");
+
+      rolePill.textContent = isSuperAdmin() ? "PRIMARY ADMIN" : "SECONDARY ADMIN";
+      summary.innerHTML = `Signed in as <strong>${escapeHtml(state.currentUser.name)}</strong> (${escapeHtml(state.currentUser.email)})`;
+
+      tabEditorsBtn.classList.toggle("hidden", !isSuperAdmin());
+      tabSettingsBtn.classList.toggle("hidden", !isSuperAdmin());
+      tabEditorBtn.classList.toggle("hidden", !canCurrentUserUploadNotes());
+      if (panelNewFolderBtn) panelNewFolderBtn.classList.toggle("hidden", !canCurrentUserManageFolders());
+      if (panelAddNoteBtn) panelAddNoteBtn.classList.toggle("hidden", !canCurrentUserUploadNotes());
+
+      populateCourseSelects();
+
+      if (state.selectedSubject !== "ALL") {
+        const noteCourseSel = document.getElementById("note-course-select");
+        if (noteCourseSel) noteCourseSel.value = state.selectedSubject;
+      }
+      updateNoteFolderDropdown();
+      if (state.currentFolderId) {
+        const noteFolderSel = document.getElementById("note-folder-select");
+        if (noteFolderSel) noteFolderSel.value = state.currentFolderId;
+      }
+
+      const modal = document.getElementById("admin-panel-modal");
+      const wasHidden = modal.classList.contains("hidden");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+      if (wasHidden && !opts.skipHistory) {
+        pushBrowserHistoryEntry({ activeModal: "admin-panel" });
+      }
+
+      window.switchAdminTab(initialTab);
+    };
+
+    window.closeAdminPanel = function(opts = {}) {
+      const modal = document.getElementById("admin-panel-modal");
+      const wasOpen = modal && !modal.classList.contains("hidden");
+      if (modal) {
+        modal.classList.add("hidden");
+        modal.classList.remove("flex");
+      }
+      if (wasOpen && !opts.skipHistory) {
+        popHistoryIfMatches((h) => h.activeModal === "admin-panel");
+      }
+    };
+
+    window.switchAdminTab = function(tabName) {
+      const tabs = ["manage", "editor", "editors", "settings"];
+      tabs.forEach((name) => {
+        const panel = document.getElementById(`admin-tab-${name}`);
+        const btn = document.getElementById(`tab-btn-${name}`);
+        const active = name === tabName;
+        if (panel) panel.classList.toggle("hidden", !active);
+        if (btn) {
+          btn.classList.toggle("border-[var(--accent-primary)]", active);
+          btn.classList.toggle("text-[var(--accent-primary)]", active);
+          btn.classList.toggle("border-transparent", !active);
+        }
+      });
+
+      if (tabName === "manage") {
+        renderAdminManagerLists();
+      } else if (tabName === "editor") {
+        updateNoteFolderDropdown();
+      } else if (tabName === "editors" && isSuperAdmin()) {
+        mountSecondaryAdminsTab();
+      } else if (tabName === "settings" && isSuperAdmin()) {
+        mountPrimaryAdminSettingsTab();
+      }
+    };
+
+    // ==========================================================================
+    // 10. COURSE/FOLDER DROPDOWNS, FOLDER CRUD & ADMIN MANAGER LISTS
+    // ==========================================================================
+    function populateCourseSelects() {
+      const manageSubj = document.getElementById("admin-manage-subject-filter");
+      const noteSubj = document.getElementById("note-course-select");
+      const folderSubj = document.getElementById("folder-subject-select");
+
+      const optionsHtml = COURSES.map(
+        (c) => `<option value="${c.code}">${escapeHtml(c.code)} — ${escapeHtml(c.shortTitle)}</option>`
+      ).join("");
+
+      if (manageSubj) {
+        const prev = manageSubj.value || "ALL";
+        manageSubj.innerHTML = `<option value="ALL">All 9 Subjects</option>${optionsHtml}`;
+        manageSubj.value = prev;
+      }
+      if (noteSubj) {
+        const prev = noteSubj.value || (state.selectedSubject !== "ALL" ? state.selectedSubject : COURSES[0].code);
+        noteSubj.innerHTML = optionsHtml;
+        noteSubj.value = COURSES.some((c) => c.code === prev) ? prev : COURSES[0].code;
+      }
+      if (folderSubj) {
+        const prev = folderSubj.value || (state.selectedSubject !== "ALL" ? state.selectedSubject : COURSES[0].code);
+        folderSubj.innerHTML = optionsHtml;
+        folderSubj.value = COURSES.some((c) => c.code === prev) ? prev : COURSES[0].code;
+      }
+    }
+
+    function updateNoteFolderDropdown() {
+      const subjEl = document.getElementById("note-course-select");
+      const folderEl = document.getElementById("note-folder-select");
+      if (!subjEl || !folderEl) return;
+      const subjectCode = subjEl.value;
+      const prev = folderEl.value;
+      const subjectFolders = state.folders.filter((f) => f.subjectCode === subjectCode);
+      folderEl.innerHTML =
+        `<option value="">Subject Root (No Folder)</option>` +
+        subjectFolders
+          .map((f) => `<option value="${f.id}">${escapeHtml(getFolderPathLabel(subjectCode, f.id))}</option>`)
+          .join("");
+      if (subjectFolders.some((f) => f.id === prev)) {
+        folderEl.value = prev;
+      }
+    }
+
+    function updateFolderModalParentDropdown(excludeFolderId = "") {
+      const subjEl = document.getElementById("folder-subject-select");
+      const parentEl = document.getElementById("folder-parent-select");
+      if (!subjEl || !parentEl) return;
+      const subjectCode = subjEl.value;
+      const subjectFolders = state.folders.filter(
+        (f) => f.subjectCode === subjectCode && f.id !== excludeFolderId
+      );
+      parentEl.innerHTML =
+        `<option value="">Root of Subject</option>` +
+        subjectFolders
+          .map((f) => `<option value="${f.id}">${escapeHtml(getFolderPathLabel(subjectCode, f.id))}</option>`)
+          .join("");
+    }
+
+    function updateAdminManageFolderFilter() {
+      const subjEl = document.getElementById("admin-manage-subject-filter");
+      const folderEl = document.getElementById("admin-manage-folder-filter");
+      if (!subjEl || !folderEl) return;
+      const subjectCode = subjEl.value;
+      const prev = folderEl.value || "ALL";
+      const matching = state.folders.filter((f) => subjectCode === "ALL" || f.subjectCode === subjectCode);
+      folderEl.innerHTML =
+        `<option value="ALL">All Folders</option><option value="ROOT">Root Only</option>` +
+        matching
+          .map((f) => `<option value="${f.id}">${escapeHtml(f.subjectCode)} / ${escapeHtml(getFolderPathLabel(f.subjectCode, f.id))}</option>`)
+          .join("");
+      if ([...folderEl.options].some((o) => o.value === prev)) {
+        folderEl.value = prev;
+      }
+    }
+
+    function renderAdminManagerLists() {
+      const subjEl = document.getElementById("admin-manage-subject-filter");
+      const folderEl = document.getElementById("admin-manage-folder-filter");
+      const searchEl = document.getElementById("admin-manage-search");
+      const foldersListEl = document.getElementById("admin-folders-list");
+      const notesListEl = document.getElementById("admin-notes-list");
+      if (!foldersListEl || !notesListEl) return;
+
+      updateAdminManageFolderFilter();
+
+      const subjFilter = subjEl ? subjEl.value : "ALL";
+      const folderFilter = folderEl ? folderEl.value : "ALL";
+      const q = (searchEl ? searchEl.value : "").trim().toLowerCase();
+
+      const canFolders = canCurrentUserManageFolders();
+      const canEdit = canCurrentUserUploadNotes();
+      const canDelete = canCurrentUserDeleteNotes();
+
+      const filteredFolders = state.folders.filter((f) => {
+        if (subjFilter !== "ALL" && f.subjectCode !== subjFilter) return false;
+        if (folderFilter !== "ALL" && folderFilter !== "ROOT" && f.id !== folderFilter && f.parentId !== folderFilter) return false;
+        if (q && !`${f.name} ${f.subjectCode}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      if (filteredFolders.length === 0) {
+        foldersListEl.innerHTML = `<p class="text-xs text-muted-custom col-span-full">No folders match this filter.</p>`;
+      } else {
+        foldersListEl.innerHTML = filteredFolders
+          .map(
+            (f) => `
+            <div class="p-3 rounded-xl border border-custom surface-alt flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-accent">${escapeHtml(f.subjectCode)}</span>
+                <p class="text-xs font-bold truncate mt-1">📁 ${escapeHtml(getFolderPathLabel(f.subjectCode, f.id))}</p>
+              </div>
+              ${
+                canFolders
+                  ? `<div class="flex items-center gap-1.5 shrink-0">
+                      <button type="button" onclick="window.openEditFolderModal('${f.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card text-[11px] font-semibold">Rename</button>
+                      <button type="button" onclick="window.confirmDeleteFolder('${f.id}')" class="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold">Delete</button>
+                    </div>`
+                  : ""
+              }
+            </div>
+          `
+          )
+          .join("");
+      }
+
+      const filteredNotes = state.notes.filter((n) => {
+        if (subjFilter !== "ALL" && n.subjectCode !== subjFilter) return false;
+        if (folderFilter === "ROOT" && n.folderId) return false;
+        if (folderFilter !== "ALL" && folderFilter !== "ROOT" && n.folderId !== folderFilter) return false;
+        if (q && !`${n.title} ${n.fileName || ""} ${n.subjectCode}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      if (filteredNotes.length === 0) {
+        notesListEl.innerHTML = `<p class="text-xs text-muted-custom">No study files match this filter.</p>`;
+      } else {
+        notesListEl.innerHTML = filteredNotes
+          .map((n) => {
+            const cat = inferFileCategory(n);
+            return `
+              <div class="p-3 rounded-xl border border-custom surface-alt flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-accent">${escapeHtml(n.subjectCode)}</span>
+                    <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${cat.colorClass}">${cat.label}</span>
+                    ${n.pinned ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-600">Pinned</span>` : ""}
+                    <span class="text-[11px] text-muted-custom">📁 ${escapeHtml(getFolderPathLabel(n.subjectCode, n.folderId))}</span>
+                  </div>
+                  <p class="text-xs font-bold truncate mt-1">${escapeHtml(n.title)}</p>
+                </div>
+                <div class="flex items-center gap-1.5 flex-wrap shrink-0">
+                  <button type="button" onclick="window.closeAdminPanel({ skipHistory: true }); window.openNoteReader('${n.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card text-[11px] font-semibold">Open</button>
+                  ${
+                    canEdit
+                      ? `<button type="button" onclick="window.togglePinNote('${n.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card text-[11px] font-semibold">${n.pinned ? "Unpin" : "Pin"}</button>
+                         <button type="button" onclick="window.openEditNoteEditor('${n.id}')" class="px-2.5 py-1.5 rounded-lg border border-custom surface-card text-[11px] font-semibold">Edit</button>`
+                      : ""
+                  }
+                  ${
+                    canDelete
+                      ? `<button type="button" onclick="window.confirmDeleteNote('${n.id}')" class="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold">Delete</button>`
+                      : ""
+                  }
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+      }
+    }
+
+    document.getElementById("note-course-select").addEventListener("change", () => updateNoteFolderDropdown());
+    document.getElementById("folder-subject-select").addEventListener("change", () => {
+      updateFolderModalParentDropdown(document.getElementById("edit-folder-id").value);
+    });
+    document.getElementById("admin-manage-subject-filter").addEventListener("change", () => renderAdminManagerLists());
+    document.getElementById("admin-manage-folder-filter").addEventListener("change", () => renderAdminManagerLists());
+    document.getElementById("admin-manage-search").addEventListener("input", () => renderAdminManagerLists());
+
+    window.openCreateFolderModal = function(opts = {}) {
+      if (!canCurrentUserManageFolders()) return;
+      populateCourseSelects();
+      document.getElementById("folder-modal-title").textContent = "Create New Folder";
+      document.getElementById("edit-folder-id").value = "";
+      document.getElementById("folder-name-input").value = "";
+      const subjEl = document.getElementById("folder-subject-select");
+      if (state.selectedSubject !== "ALL") {
+        subjEl.value = state.selectedSubject;
+      }
+      updateFolderModalParentDropdown("");
+      if (state.currentFolderId && state.selectedSubject === subjEl.value) {
+        document.getElementById("folder-parent-select").value = state.currentFolderId;
+      }
+      const modal = document.getElementById("folder-modal");
+      const wasHidden = modal.classList.contains("hidden");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+      if (wasHidden && !opts.skipHistory) {
+        pushBrowserHistoryEntry({ activeModal: "folder" });
+      }
+      setTimeout(() => document.getElementById("folder-name-input")?.focus(), 40);
+    };
+
+    window.openEditFolderModal = function(folderId, opts = {}) {
+      if (!canCurrentUserManageFolders()) return;
+      const folder = getFolderById(folderId);
+      if (!folder) return;
+      populateCourseSelects();
+      document.getElementById("folder-modal-title").textContent = "Rename / Move Folder";
+      document.getElementById("edit-folder-id").value = folder.id;
+      document.getElementById("folder-subject-select").value = folder.subjectCode;
+      updateFolderModalParentDropdown(folder.id);
+      document.getElementById("folder-parent-select").value = folder.parentId || "";
+      document.getElementById("folder-name-input").value = folder.name || "";
+      const modal = document.getElementById("folder-modal");
+      const wasHidden = modal.classList.contains("hidden");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+      if (wasHidden && !opts.skipHistory) {
+        pushBrowserHistoryEntry({ activeModal: "folder" });
+      }
+    };
+
+    window.closeFolderModal = function(opts = {}) {
+      const modal = document.getElementById("folder-modal");
+      const wasOpen = modal && !modal.classList.contains("hidden");
+      if (modal) {
+        modal.classList.add("hidden");
+        modal.classList.remove("flex");
+      }
+      if (wasOpen && !opts.skipHistory) {
+        popHistoryIfMatches((h) => h.activeModal === "folder");
+      }
+    };
+
+    document.getElementById("folder-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!canCurrentUserManageFolders()) return;
+      const editId = document.getElementById("edit-folder-id").value.trim();
+      const subjectCode = document.getElementById("folder-subject-select").value;
+      const parentId = document.getElementById("folder-parent-select").value || null;
+      const name = document.getElementById("folder-name-input").value.trim();
+      if (!name) return;
+
+      const existing = editId ? getFolderById(editId) : null;
+      const folderObj = {
+        id: editId || generateId("folder"),
+        subjectCode,
+        parentId: parentId === editId ? null : parentId,
+        name,
+        createdAt: existing ? existing.createdAt : Date.now(),
+        updatedAt: Date.now()
+      };
+
+      await saveFolderToCloud(folderObj);
+      window.closeFolderModal({ skipHistory: true });
+      renderAll();
+      showToast(editId ? `Updated folder "${name}".` : `Created folder "${name}".`, "success");
+    });
+
+    window.confirmDeleteFolder = function(folderId) {
+      if (!canCurrentUserManageFolders()) return;
+      const folder = getFolderById(folderId);
+      if (!folder) return;
+      window.openConfirmModal(
+        "Delete Folder",
+        `Delete folder "${folder.name}"? Any study files inside will be moved safely to the subject root.`,
+        async () => {
+          const affectedNotes = state.notes.filter((n) => n.folderId === folderId);
+          for (const note of affectedNotes) {
+            await saveNoteToCloud({ ...note, folderId: folder.parentId || null, updatedAt: Date.now() });
+          }
+          if (state.currentFolderId === folderId) {
+            state.currentFolderId = folder.parentId || null;
+          }
+          await deleteFolderFromCloud(folderId);
+          renderAll();
+          showToast(`Deleted folder "${folder.name}".`, "info");
+        }
+      );
+    };
+
+    window.confirmDeleteNote = function(noteId) {
+      if (!canCurrentUserDeleteNotes()) return;
+      const note = state.notes.find((n) => n.id === noteId);
+      if (!note) return;
+      window.openConfirmModal(
+        "Delete Study File",
+        `Are you sure you want to permanently delete "${note.title}"?`,
+        async () => {
+          await deleteNoteFromCloud(noteId);
+          renderAll();
+          showToast(`Deleted "${note.title}".`, "info");
+        }
+      );
+    };
+
+    // ==========================================================================
     // 11. SECONDARY ADMINS MANAGEMENT & ACCOUNT BACKUP TABS
     // ==========================================================================
     function mountSecondaryAdminsTab() {
@@ -4163,6 +4254,7 @@
         state.currentUser = restoredSession;
       }
 
+      populateCourseSelects();
       renderAll();
       initCloudStorage();
     })();
