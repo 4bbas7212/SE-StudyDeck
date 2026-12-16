@@ -1137,13 +1137,24 @@
   <!-- TOAST NOTIFICATION CONTAINER -->
   <div id="toast-container" class="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 z-[70] flex flex-col gap-2 sm:max-w-xs pointer-events-none"></div>
 
+  <!-- LIVE CLOUD FILE DOWNLOAD PROGRESS BANNER -->
+  <div id="cloud-download-banner" class="hidden fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 z-[75] surface-card border border-custom rounded-2xl p-3.5 shadow-2xl sm:w-80 space-y-2">
+    <div class="flex items-center justify-between gap-2 text-xs font-semibold">
+      <span id="cloud-download-label" class="truncate">Loading file from cloud...</span>
+      <span id="cloud-download-pct" class="font-bold text-[var(--accent-primary)] shrink-0">0%</span>
+    </div>
+    <div class="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+      <div id="cloud-download-bar" class="h-full rounded-full transition-all duration-150" style="width: 0%; background-color: var(--accent-primary);"></div>
+    </div>
+  </div>
+
   <!-- ========================================================================
        APPLICATION LOGIC, INDEXEDDB BLOB STORAGE & CHUNKED FIRESTORE SYNC
        ======================================================================== -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, collection, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import { getFirestore, collection, doc, getDoc, getDocFromServer, setDoc, updateDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     // Dynamically keep the sticky left sidebar aligned cleanly below the top navigation bar
     (function syncHeaderHeightVar() {
@@ -1251,7 +1262,8 @@
       cloudReady: false,
       cloudListenersStarted: false,
       lastCloudError: "",
-      localInitialized: false
+      localInitialized: false,
+      inFlightCloudDownloads: new Map()
     };
 
     function isSuperAdmin() {
@@ -1484,6 +1496,24 @@
     function hideUploadProgress() {
       const box = document.getElementById("upload-progress-box");
       if (box) box.classList.add("hidden");
+    }
+
+    function showCloudDownloadProgress(label, pct) {
+      const banner = document.getElementById("cloud-download-banner");
+      const labelEl = document.getElementById("cloud-download-label");
+      const pctEl = document.getElementById("cloud-download-pct");
+      const barEl = document.getElementById("cloud-download-bar");
+      if (!banner) return;
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+      banner.classList.remove("hidden");
+      if (labelEl) labelEl.textContent = label;
+      if (pctEl) pctEl.textContent = `${clamped}%`;
+      if (barEl) barEl.style.width = `${clamped}%`;
+    }
+
+    function hideCloudDownloadProgress() {
+      const banner = document.getElementById("cloud-download-banner");
+      if (banner) banner.classList.add("hidden");
     }
 
     function escapeHtml(str) {
@@ -1990,7 +2020,6 @@
       }
       state.localInitialized = true;
       renderAll();
-      checkUrlDeepLink();
 
       // Step B: Connect to Air University SE StudyDeck Cloud Firestore (se-studydeck-au)
       try {
@@ -2036,10 +2065,12 @@
         }
 
         attachFirestoreCloudListeners();
+        checkUrlDeepLink();
       } catch (initErr) {
         state.lastCloudError = String(initErr?.code || initErr?.message || "init-error");
         syncDot.className = "w-2 h-2 rounded-full bg-emerald-500 shrink-0";
         syncLabel.textContent = "Saved in Browser";
+        checkUrlDeepLink();
       }
     }
 
@@ -2834,46 +2865,100 @@
     // ==========================================================================
     // 9. MULTI-FORMAT STUDY FILE READER & SMOOTH CLOUD RETRIEVAL
     // ==========================================================================
+    async function getDocWithRetry(docRef, retries = 3, timeoutMs = 20000) {
+      for (let attempt = 1; attempt <= retries; attempt++) {
+        try {
+          const fetchPromise = typeof getDocFromServer === "function"
+            ? getDocFromServer(docRef).catch(() => getDoc(docRef))
+            : getDoc(docRef);
+          return await Promise.race([
+            fetchPromise,
+            new Promise((_, reject) => setTimeout(() => reject(new Error("Read timeout")), timeoutMs))
+          ]);
+        } catch (err) {
+          if (attempt === retries) throw err;
+          await new Promise(r => setTimeout(r, 600 * attempt));
+        }
+      }
+      return null;
+    }
+
     async function downloadChunkedBlobFromFirestore(note) {
       const chunkCount = Number(note?.attachment?.chunkCount || 0);
       if (!state.db || chunkCount <= 0) return null;
 
-      try {
-        const BATCH_SIZE = 10;
-        const parts = new Array(chunkCount);
-        let lastToastStep = -1;
-
-        for (let start = 0; start < chunkCount; start += BATCH_SIZE) {
-          const end = Math.min(start + BATCH_SIZE, chunkCount);
-          const pct = Math.round((end / chunkCount) * 100);
-          const step = Math.floor(pct / 25);
-          if (chunkCount > 2 && step > lastToastStep) {
-            lastToastStep = step;
-            showToast(`Loading ${note.attachment?.name || "file"} from cloud (${pct}%)...`, "info");
-          }
-          const batchPromises = [];
-          for (let i = start; i < end; i++) {
-            batchPromises.push(
-              getDoc(doc(state.db, "artifacts", state.appId, "public", "data", "f26_file_chunks", `${note.id}_chunk_${i}`))
-            );
-          }
-          const snaps = await Promise.all(batchPromises);
-          for (let idx = 0; idx < snaps.length; idx++) {
-            if (!snaps[idx].exists()) return null;
-            parts[start + idx] = snaps[idx].data().data || "";
-          }
-        }
-
-        const fullDataUrl = parts.join("");
-        const blob = dataUrlToBlob(fullDataUrl);
-        if (blob) {
-          await LocalPersistence.putPdfBlob(note.id, blob);
-        }
-        return blob;
-      } catch (err) {
-        console.warn("Failed to reassemble cloud chunks:", err);
-        return null;
+      if (state.inFlightCloudDownloads.has(note.id)) {
+        return state.inFlightCloudDownloads.get(note.id);
       }
+
+      const downloadPromise = (async () => {
+        try {
+          const BATCH_SIZE = 3; // Smooth 3-chunk parallel reads prevent WebChannel stalls
+          const byteChunks = [];
+          const fileInfo = getFileCategoryInfo(note.attachment || { name: `${note.title}.pdf` });
+          let detectedMime = note.attachment?.mimeType || fileInfo.defaultMime;
+          let base64Remainder = "";
+
+          showCloudDownloadProgress(`Loading ${note.attachment?.name || "file"} (0/${chunkCount})...`, 1);
+
+          for (let start = 0; start < chunkCount; start += BATCH_SIZE) {
+            const end = Math.min(start + BATCH_SIZE, chunkCount);
+            const batchPromises = [];
+            for (let i = start; i < end; i++) {
+              const chunkRef = doc(state.db, "artifacts", state.appId, "public", "data", "f26_file_chunks", `${note.id}_chunk_${i}`);
+              batchPromises.push(getDocWithRetry(chunkRef));
+            }
+            const snaps = await Promise.all(batchPromises);
+
+            for (let idx = 0; idx < snaps.length; idx++) {
+              const snap = snaps[idx];
+              if (!snap || !snap.exists()) return null;
+              let chunkStr = String(snap.data().data || "");
+
+              if (start + idx === 0 && chunkStr.startsWith("data:")) {
+                const commaIdx = chunkStr.indexOf(",");
+                if (commaIdx !== -1) {
+                  const mimeMatch = chunkStr.slice(0, commaIdx).match(/:(.*?);/);
+                  if (mimeMatch && mimeMatch[1]) detectedMime = mimeMatch[1];
+                  chunkStr = chunkStr.slice(commaIdx + 1);
+                }
+              }
+
+              const combined = base64Remainder + chunkStr;
+              const isLastChunk = (start + idx) === (chunkCount - 1);
+              const usableLen = isLastChunk ? combined.length : combined.length - (combined.length % 4);
+              base64Remainder = combined.slice(usableLen);
+
+              if (usableLen > 0) {
+                const sliceToDecode = combined.slice(0, usableLen);
+                const binary = atob(sliceToDecode);
+                const bytes = new Uint8Array(binary.length);
+                for (let b = 0; b < binary.length; b++) {
+                  bytes[b] = binary.charCodeAt(b);
+                }
+                byteChunks.push(bytes);
+              }
+            }
+
+            const pct = Math.round((end / chunkCount) * 100);
+            showCloudDownloadProgress(`Loading ${note.attachment?.name || "file"} (${end}/${chunkCount})...`, pct);
+          }
+
+          const blob = new Blob(byteChunks, { type: detectedMime });
+          await LocalPersistence.putPdfBlob(note.id, blob);
+          return blob;
+        } catch (err) {
+          console.warn("Failed to reassemble cloud chunks:", err);
+          showToast("Cloud download timed out — please check your internet and try again.", "error");
+          return null;
+        } finally {
+          hideCloudDownloadProgress();
+          state.inFlightCloudDownloads.delete(note.id);
+        }
+      })();
+
+      state.inFlightCloudDownloads.set(note.id, downloadPromise);
+      return downloadPromise;
     }
 
     async function resolveFileObjectUrlForNote(note) {
